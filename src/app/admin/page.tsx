@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -84,6 +84,8 @@ import {
   ZakatBackendConfig,
   ZakatCurrencyConfig,
 } from "@/lib/backend-types";
+import { isDemoAuthEnabled } from "@/lib/backend-core";
+import { sanitizeAssetUrl } from "@/lib/assets";
 import { AuliyaProfile, AuthoredBook, resolvePublicAssetUrl } from "@/data/auliya";
 import { HIJRI_MONTHS } from "@/lib/hijri";
 import { SANCTUARY_THEMES, ThemeId } from "@/lib/themes";
@@ -566,18 +568,6 @@ const PERMISSION_CATALOG: {
   { key: "db:snapshot", label: "Export & Reset Backend DB", domain: "Security & DB" },
 ];
 
-const DEMO_SEED_CREDENTIALS: {
-  role: UserRole;
-  email: string;
-  pass: string;
-  scholar: string;
-}[] = [
-  { role: "super_admin", email: "admin@auliyacalendar.org", pass: "Admin@786", scholar: "Mufti Salman Razavi" },
-  { role: "editor", email: "editor@auliyacalendar.org", pass: "Editor@786", scholar: "Maulana Tariq Qadri" },
-  { role: "creator", email: "creator@auliyacalendar.org", pass: "Creator@786", scholar: "Hafiz Bilal Chishti" },
-  { role: "member", email: "member@auliyacalendar.org", pass: "Member@786", scholar: "Tanvir Ahassan" },
-];
-
 function parseTabParam(raw: string | null): AdminTabId {
   if (
     raw === "account" ||
@@ -926,11 +916,22 @@ function AdminControlCenterInner() {
   const [copiedSnapshot, setCopiedSnapshot] = useState(false);
   const [armResetConfirm, setArmResetConfirm] = useState(false);
 
+  const demoAuthAllowed = isDemoAuthEnabled() && backend.backendMode !== "supabase";
+
   // ============================================================================
   // HANDLERS: RBAC Role Switch, Auth, Profile & User Governance
   // ============================================================================
   const handleQuickRoleSwitch = useCallback(
     async (role: UserRole) => {
+      if (!demoAuthAllowed) {
+        notify(
+          "error",
+          "One-click demo role switching is disabled in this environment. Please sign in with your account."
+        );
+        setActiveTab("account");
+        setAuthFormMode("login");
+        return;
+      }
       setBusyAction(`role-${role}`);
       try {
         await switchDemoRole(role);
@@ -945,7 +946,7 @@ function AdminControlCenterInner() {
         setBusyAction(null);
       }
     },
-    [switchDemoRole, notify, lang]
+    [demoAuthAllowed, switchDemoRole, notify, lang]
   );
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -1155,7 +1156,7 @@ function AdminControlCenterInner() {
       country: auliyaForm.country.trim(),
       lat: Number.isFinite(parsedLat) ? parsedLat : 27.1767,
       lng: Number.isFinite(parsedLng) ? parsedLng : 78.0081,
-      shrineImage: auliyaForm.shrineImage.trim() || "/images/shrines/bareilly.jpg",
+      shrineImage: sanitizeAssetUrl(auliyaForm.shrineImage, "/images/shrines/bareilly.jpg"),
       featured: auliyaForm.featured,
       shortSummary:
         auliyaForm.shortSummary.trim() ||
@@ -1504,16 +1505,6 @@ function AdminControlCenterInner() {
     );
   }, [backend.auditLogs, auditSearch]);
 
-  const auditChainIntact = useMemo(() => {
-    const logs = backend.auditLogs;
-    if (logs.length <= 1) return true;
-    // Logs are ordered newest first: logs[i].prevHash === logs[i + 1].hash
-    for (let i = 0; i < logs.length - 1; i++) {
-      if (logs[i].prevHash !== logs[i + 1].hash) return false;
-    }
-    return true;
-  }, [backend.auditLogs]);
-
   const handleExportSnapshot = async () => {
     setBusyAction("export-db");
     try {
@@ -1566,6 +1557,24 @@ function AdminControlCenterInner() {
     checkedCount: number;
     brokenAtId?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== "audit" || !hasPermission(activeRole, "audit:view")) return;
+    let cancelled = false;
+    cmsVerifyAuditChain()
+      .then((report) => {
+        if (!cancelled) setAuditVerifyStatus(report);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuditVerifyStatus({ valid: false, checkedCount: backend.auditLogs.length });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, activeRole, backend.auditLogs, cmsVerifyAuditChain]);
+
   const existingSb = useMemo(() => getSupabaseConfig(), []);
   const [sbUrl, setSbUrl] = useState(() => existingSb?.url || "");
   const [sbAnonKey, setSbAnonKey] = useState(() => existingSb?.anonKey || "");
@@ -1941,97 +1950,99 @@ function AdminControlCenterInner() {
           </div>
         </div>
 
-        {/* Editorial Contributor Role Switcher Strip */}
-        <div
-          className="p-2.5 sm:p-3.5 rounded-2xl border space-y-2"
-          style={{
-            backgroundColor: "var(--bg-surface)",
-            borderColor: "var(--border-hairline)",
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-bold">
-              <Shield className="w-3.5 h-3.5" style={{ color: "var(--accent-gold)" }} />
-              <span>{ui.contributorRole}</span>
-              <span className="font-normal hidden sm:inline" style={{ color: "var(--text-muted)" }}>
-                — {ui.contributorRoleHint}
-              </span>
+        {/* Editorial Contributor Role Switcher Strip (Local Dev Demo Mode Only) */}
+        {demoAuthAllowed && (
+          <div
+            className="p-2.5 sm:p-3.5 rounded-2xl border space-y-2"
+            style={{
+              backgroundColor: "var(--bg-surface)",
+              borderColor: "var(--border-hairline)",
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                <Shield className="w-3.5 h-3.5" style={{ color: "var(--accent-gold)" }} />
+                <span>{ui.contributorRole}</span>
+                <span className="font-normal hidden sm:inline" style={{ color: "var(--text-muted)" }}>
+                  — {ui.contributorRoleHint}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("account");
+                  setAuthFormMode("register");
+                }}
+                className="text-[11px] font-semibold underline cursor-pointer"
+                style={{ color: "var(--accent-primary)" }}
+              >
+                {ui.registerEmailLink}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab("account");
-                setAuthFormMode("register");
-              }}
-              className="text-[11px] font-semibold underline cursor-pointer"
-              style={{ color: "var(--accent-primary)" }}
-            >
-              {ui.registerEmailLink}
-            </button>
-          </div>
 
-          <div className="flex lg:grid lg:grid-cols-4 gap-2 overflow-x-auto no-scrollbar pb-0.5">
-            {ROLE_ORDER.map((rKey) => {
-              const meta = RBAC_ROLES[rKey];
-              const isSelected = activeRole === rKey;
-              const isSwitching = busyAction === `role-${rKey}`;
-              return (
-                <button
-                  key={rKey}
-                  type="button"
-                  onClick={() => handleQuickRoleSwitch(rKey)}
-                  disabled={Boolean(busyAction)}
-                  aria-label={tp(lang, meta.label)}
-                  className="w-[175px] sm:w-[200px] lg:w-full shrink-0 p-2.5 sm:p-3 rounded-xl border text-left transition-all cursor-pointer relative overflow-hidden group"
-                  style={{
-                    backgroundColor: isSelected ? `${meta.badgeColor}18` : "var(--bg-elevated)",
-                    borderColor: isSelected ? meta.badgeColor : "var(--border-hairline)",
-                    boxShadow: isSelected ? `0 8px 22px -8px ${meta.badgeColor}66` : "none",
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className="text-xs font-extrabold flex items-center gap-1.5"
-                      style={{ color: isSelected ? meta.badgeColor : "var(--text-primary)" }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: meta.badgeColor }}
-                      />
-                      {tp(lang, meta.label)}
-                    </span>
-                    <span className="font-urdu text-xs" style={{ color: meta.badgeColor }}>
-                      {meta.arabicBadge}
-                    </span>
-                  </div>
-                  <div
-                    className="mt-1 flex items-center justify-between text-[11px]"
-                    style={{ color: "var(--text-muted)" }}
+            <div className="flex lg:grid lg:grid-cols-4 gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              {ROLE_ORDER.map((rKey) => {
+                const meta = RBAC_ROLES[rKey];
+                const isSelected = activeRole === rKey;
+                const isSwitching = busyAction === `role-${rKey}`;
+                return (
+                  <button
+                    key={rKey}
+                    type="button"
+                    onClick={() => handleQuickRoleSwitch(rKey)}
+                    disabled={Boolean(busyAction)}
+                    aria-label={tp(lang, meta.label)}
+                    className="w-[175px] sm:w-[200px] lg:w-full shrink-0 p-2.5 sm:p-3 rounded-xl border text-start transition-all cursor-pointer relative overflow-hidden group"
+                    style={{
+                      backgroundColor: isSelected ? `${meta.badgeColor}18` : "var(--bg-elevated)",
+                      borderColor: isSelected ? meta.badgeColor : "var(--border-hairline)",
+                      boxShadow: isSelected ? `0 8px 22px -8px ${meta.badgeColor}66` : "none",
+                    }}
                   >
-                    <span>
-                      {meta.permissions.length} {ui.permissionsCount}
-                    </span>
-                    <span
-                      className="font-semibold inline-flex items-center gap-1"
-                      style={{ color: isSelected ? meta.badgeColor : "var(--text-secondary)" }}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className="text-xs font-extrabold flex items-center gap-1.5"
+                        style={{ color: isSelected ? meta.badgeColor : "var(--text-primary)" }}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.badgeColor }}
+                        />
+                        {tp(lang, meta.label)}
+                      </span>
+                      <span className="font-urdu text-xs" style={{ color: meta.badgeColor }}>
+                        {meta.arabicBadge}
+                      </span>
+                    </div>
+                    <div
+                      className="mt-1 flex items-center justify-between text-[11px]"
+                      style={{ color: "var(--text-muted)" }}
                     >
-                      {isSwitching ? (
-                        ui.switching
-                      ) : isSelected ? (
-                        <>
-                          <Check className="w-3 h-3" />
-                          <span>{tp(lang, "Active")}</span>
-                        </>
-                      ) : (
-                        ui.selectRole
-                      )}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                      <span>
+                        {meta.permissions.length} {ui.permissionsCount}
+                      </span>
+                      <span
+                        className="font-semibold inline-flex items-center gap-1"
+                        style={{ color: isSelected ? meta.badgeColor : "var(--text-secondary)" }}
+                      >
+                        {isSwitching ? (
+                          ui.switching
+                        ) : isSelected ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>{tp(lang, "Active")}</span>
+                          </>
+                        ) : (
+                          ui.selectRole
+                        )}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
       </section>
 
       {/* Global Toast / Action Feedback Banner */}
@@ -2244,7 +2255,7 @@ function AdminControlCenterInner() {
                               key={opt.role}
                               type="button"
                               onClick={() => setRegRole(opt.role)}
-                              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+                              className="p-3 rounded-xl border text-start cursor-pointer transition-all"
                               style={{
                                 backgroundColor: selected
                                   ? "var(--accent-soft)"
@@ -2330,14 +2341,14 @@ function AdminControlCenterInner() {
                           value={regPassword}
                           onChange={(e) => setRegPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full px-3 py-2.5 pr-10 rounded-xl border bg-transparent"
+                          className="w-full px-3 py-2.5 pe-10 rounded-xl border bg-transparent"
                           style={{ borderColor: "var(--border-hairline)" }}
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
                           aria-label={showPassword ? "Hide password" : "Show password"}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                          className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
                           style={{ color: "var(--text-muted)" }}
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -2386,14 +2397,14 @@ function AdminControlCenterInner() {
                             value={loginPassword}
                             onChange={(e) => setLoginPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full px-3 py-2.5 pr-10 rounded-xl border bg-transparent"
+                            className="w-full px-3 py-2.5 pe-10 rounded-xl border bg-transparent"
                             style={{ borderColor: "var(--border-hairline)" }}
                           />
                           <button
                             type="button"
                             onClick={() => setShowPassword((v) => !v)}
                             aria-label={showPassword ? "Hide password" : "Show password"}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                            className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
                             style={{ color: "var(--text-muted)" }}
                           >
                             {showPassword ? (
@@ -2413,43 +2424,6 @@ function AdminControlCenterInner() {
                         <span>{busyAction === "login" ? tp(lang, "Loading") : t(lang, "signIn")}</span>
                       </button>
                     </form>
-
-                    {/* Seeded Accounts Quick-Fill */}
-                    <div
-                      className="p-3 rounded-xl border space-y-2"
-                      style={{
-                        backgroundColor: "var(--bg-elevated)",
-                        borderColor: "var(--border-hairline)",
-                      }}
-                    >
-                      <div className="font-bold text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                        {ui.contributorRole}:
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {DEMO_SEED_CREDENTIALS.map((cred) => (
-                          <button
-                            key={cred.role}
-                            type="button"
-                            onClick={() => {
-                              setLoginEmail(cred.email);
-                              setLoginPassword(cred.pass);
-                            }}
-                            className="p-2 rounded-lg border text-left cursor-pointer hover:opacity-90 transition-opacity"
-                            style={{
-                              backgroundColor: "var(--bg-surface)",
-                              borderColor: "var(--border-hairline)",
-                            }}
-                          >
-                            <div className="font-bold text-[11px]" style={{ color: RBAC_ROLES[cred.role].badgeColor }}>
-                              {tp(lang, RBAC_ROLES[cred.role].label)}
-                            </div>
-                            <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
-                              {cred.email} • {cred.pass}
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 )}
 
@@ -2472,7 +2446,7 @@ function AdminControlCenterInner() {
                               {tp(lang, roleMeta.label)} ({roleMeta.arabicBadge})
                             </div>
                           </div>
-                          <div className="text-right">
+                          <div className="text-end">
                             <div className="text-xs font-bold" style={{ color: "var(--accent-gold)" }}>
                               {currentRank.title}
                             </div>
@@ -2711,10 +2685,10 @@ function AdminControlCenterInner() {
                   <table className="w-full text-xs border-collapse min-w-[540px]">
                     <thead>
                       <tr
-                        className="border-b text-left"
+                        className="border-b text-start"
                         style={{ borderColor: "var(--border-hairline)" }}
                       >
-                        <th className="py-2.5 pr-3 font-bold" style={{ color: "var(--text-secondary)" }}>
+                        <th className="py-2.5 pe-3 font-bold" style={{ color: "var(--text-secondary)" }}>
                           {tp(lang, "Details")}
                         </th>
                         {ROLE_ORDER.map((r) => {
@@ -2745,7 +2719,7 @@ function AdminControlCenterInner() {
                           className="border-b transition-colors"
                           style={{ borderColor: "var(--border-hairline)" }}
                         >
-                          <td className="py-2 pr-3">
+                          <td className="py-2 pe-3">
                             <div className="font-semibold">{item.label}</div>
                             <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
                               {item.domain}
@@ -2811,7 +2785,7 @@ function AdminControlCenterInner() {
                   </p>
                 </div>
 
-                {!hasPermission(activeRole, "users:manage") && (
+                {demoAuthAllowed && !hasPermission(activeRole, "users:manage") && (
                   <button
                     type="button"
                     onClick={() => handleQuickRoleSwitch("super_admin")}
@@ -2828,7 +2802,7 @@ function AdminControlCenterInner() {
                   <div className="flex flex-col sm:flex-row gap-2.5 text-xs">
                     <div className="relative flex-1">
                       <Search
-                        className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+                        className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2"
                         style={{ color: "var(--text-muted)" }}
                       />
                       <input
@@ -2837,7 +2811,7 @@ function AdminControlCenterInner() {
                         onChange={(e) => setUserSearch(e.target.value)}
                         placeholder={`${tp(lang, "Search")}…`}
                         aria-label={tp(lang, "Search")}
-                        className="w-full pl-9 pr-3 py-2 rounded-xl border bg-transparent"
+                        className="w-full ps-9 pe-3 py-2 rounded-xl border bg-transparent"
                         style={{ borderColor: "var(--border-hairline)" }}
                       />
                     </div>
@@ -2867,17 +2841,17 @@ function AdminControlCenterInner() {
                     <table className="w-full text-xs border-collapse min-w-[680px]">
                       <thead>
                         <tr
-                          className="border-b text-left"
+                          className="border-b text-start"
                           style={{
                             borderColor: "var(--border-hairline)",
                             color: "var(--text-muted)",
                           }}
                         >
-                          <th className="py-2.5 pr-3">{tp(lang, "Full Name")}</th>
+                          <th className="py-2.5 pe-3">{tp(lang, "Full Name")}</th>
                           <th className="py-2.5 px-3">{tp(lang, "City")}</th>
                           <th className="py-2.5 px-3">{tp(lang, "Active")}</th>
                           <th className="py-2.5 px-3">{ui.contributorRole}</th>
-                          <th className="py-2.5 pl-3 text-right">{tp(lang, "Edit")}</th>
+                          <th className="py-2.5 ps-3 text-end">{tp(lang, "Edit")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2890,7 +2864,7 @@ function AdminControlCenterInner() {
                               className="border-b"
                               style={{ borderColor: "var(--border-hairline)" }}
                             >
-                              <td className="py-3 pr-3">
+                              <td className="py-3 pe-3">
                                 <div className="flex items-center gap-2.5">
                                   <div
                                     className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-xs shrink-0"
@@ -2956,7 +2930,7 @@ function AdminControlCenterInner() {
                                   ))}
                                 </select>
                               </td>
-                              <td className="py-3 pl-3 text-right">
+                              <td className="py-3 ps-3 text-end">
                                 <button
                                   type="button"
                                   disabled={!canManage || isSelf || busyAction === `usr-${u.id}`}
@@ -3038,7 +3012,7 @@ function AdminControlCenterInner() {
                   </span>
                 </div>
               </div>
-              {!canCreateAuliya && (
+              {demoAuthAllowed && !canCreateAuliya && (
                 <button
                   type="button"
                   onClick={() => handleQuickRoleSwitch("editor")}
@@ -3080,7 +3054,7 @@ function AdminControlCenterInner() {
               <div className="flex flex-col lg:flex-row gap-3 text-xs">
                 <div className="relative flex-1">
                   <Search
-                    className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+                    className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--text-muted)" }}
                   />
                   <input
@@ -3089,7 +3063,7 @@ function AdminControlCenterInner() {
                     onChange={(e) => setAuliyaSearch(e.target.value)}
                     placeholder={`${tp(lang, "Search")}…`}
                     aria-label={tp(lang, "Search")}
-                    className="w-full pl-9 pr-3 py-2 rounded-xl border bg-transparent"
+                    className="w-full ps-9 pe-3 py-2 rounded-xl border bg-transparent"
                     style={{ borderColor: "var(--border-hairline)" }}
                   />
                 </div>
@@ -3161,14 +3135,14 @@ function AdminControlCenterInner() {
                 <table className="w-full text-xs border-collapse min-w-[780px]">
                   <thead>
                     <tr
-                      className="border-b text-left"
+                      className="border-b text-start"
                       style={{ borderColor: "var(--border-hairline)", color: "var(--text-muted)" }}
                     >
-                      <th className="py-2.5 pr-3">{tl(lang, "adminTabAuliya", ui.tabAuliya)}</th>
+                      <th className="py-2.5 pe-3">{tl(lang, "adminTabAuliya", ui.tabAuliya)}</th>
                       <th className="py-2.5 px-3">Silsila</th>
                       <th className="py-2.5 px-3">{tl(lang, "adminTabUrs", ui.tabUrs)}</th>
                       <th className="py-2.5 px-3">{ui.statusPublished}</th>
-                      <th className="py-2.5 pl-3 text-right">{tp(lang, "Edit")}</th>
+                      <th className="py-2.5 ps-3 text-end">{tp(lang, "Edit")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3188,7 +3162,7 @@ function AdminControlCenterInner() {
                             backgroundColor: isEditing ? "var(--accent-soft)" : "transparent",
                           }}
                         >
-                          <td className="py-3 pr-3">
+                          <td className="py-3 pe-3">
                             <div className="flex items-center gap-3">
                               <div
                                 role="img"
@@ -3197,7 +3171,7 @@ function AdminControlCenterInner() {
                                 style={{
                                   borderColor: "var(--border-hairline)",
                                   backgroundImage: `url("${resolvePublicAssetUrl(
-                                    rec.shrineImage || "/images/shrines/bareilly.jpg"
+                                    sanitizeAssetUrl(rec.shrineImage, "/images/shrines/bareilly.jpg")
                                   )}")`,
                                 }}
                               />
@@ -3249,7 +3223,7 @@ function AdminControlCenterInner() {
                               {rec.verifiedByName ? ` • ${rec.verifiedByName}` : ""}
                             </div>
                           </td>
-                          <td className="py-3 pl-3">
+                          <td className="py-3 ps-3">
                             <div className="flex items-center justify-end gap-1.5 flex-wrap">
                               <button
                                 type="button"
@@ -4083,14 +4057,16 @@ function AdminControlCenterInner() {
                   }}
                 >
                   <span>{ui.contributorRoleHint}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickRoleSwitch("creator")}
-                    className="px-2.5 py-1 rounded-lg font-bold border cursor-pointer shrink-0"
-                    style={{ borderColor: "var(--accent-gold)" }}
-                  >
-                    {ui.selectRole}: {tp(lang, RBAC_ROLES.creator.label)}
-                  </button>
+                  {demoAuthAllowed && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickRoleSwitch("creator")}
+                      className="px-2.5 py-1 rounded-lg font-bold border cursor-pointer shrink-0"
+                      style={{ borderColor: "var(--accent-gold)" }}
+                    >
+                      {ui.selectRole}: {tp(lang, RBAC_ROLES.creator.label)}
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -4366,7 +4342,7 @@ function AdminControlCenterInner() {
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
                 <div className="sm:col-span-5 relative">
                   <Search
-                    className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                    className="w-3.5 h-3.5 absolute start-3 top-1/2 -translate-y-1/2"
                     style={{ color: "var(--text-muted)" }}
                   />
                   <input
@@ -4375,7 +4351,7 @@ function AdminControlCenterInner() {
                     onChange={(e) => setUrsSearch(e.target.value)}
                     placeholder={`${tp(lang, "Search")}…`}
                     aria-label={tp(lang, "Search")}
-                    className="w-full pl-8 pr-3 py-2 rounded-xl border bg-transparent"
+                    className="w-full ps-8 pe-3 py-2 rounded-xl border bg-transparent"
                     style={{ borderColor: "var(--border-hairline)" }}
                   />
                 </div>
@@ -4448,7 +4424,7 @@ function AdminControlCenterInner() {
                 </select>
               </div>
 
-              <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+              <div className="space-y-2.5 max-h-[680px] overflow-y-auto pe-1">
                 {filteredUrsEvents.map((ev) => {
                   const linkedSaint = ev.auliyaId
                     ? backend.auliyaRecords.find((a) => a.id === ev.auliyaId)
@@ -4657,7 +4633,7 @@ function AdminControlCenterInner() {
                           : `${tp(lang, "Save")} — ${tl(lang, "adminTabModules", ui.tabModules)}`}
                       </span>
                     </button>
-                  ) : (
+                  ) : demoAuthAllowed ? (
                     <button
                       type="button"
                       onClick={() => handleQuickRoleSwitch("editor")}
@@ -4668,7 +4644,7 @@ function AdminControlCenterInner() {
                         {ui.selectRole}: {tp(lang, RBAC_ROLES.editor.label)}
                       </span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -4858,7 +4834,7 @@ function AdminControlCenterInner() {
                   </p>
                 </div>
 
-                {!canManageSettings && (
+                {demoAuthAllowed && !canManageSettings && (
                   <button
                     type="button"
                     onClick={() => handleQuickRoleSwitch("super_admin")}
@@ -4973,7 +4949,7 @@ function AdminControlCenterInner() {
                   <div>
                     <label className="block font-semibold mb-1 flex items-center gap-1.5">
                       <Palette className="w-3.5 h-3.5" />
-                      <span>{t(lang, "selectTheme")} (8)</span>
+                      <span>{t(lang, "chooseTheme")} (8)</span>
                     </label>
                     <select
                       disabled={!canManageSettings}
@@ -4999,7 +4975,7 @@ function AdminControlCenterInner() {
                   <div>
                     <label className="block font-semibold mb-1 flex items-center gap-1.5">
                       <Globe className="w-3.5 h-3.5" />
-                      <span>{t(lang, "selectLanguage")} (10)</span>
+                      <span>{t(lang, "chooseLanguage")} (10)</span>
                     </label>
                     <select
                       disabled={!canManageSettings}
@@ -5152,7 +5128,7 @@ function AdminControlCenterInner() {
                         {tp(lang, "Save")} — {tl(lang, "adminTabZakat", ui.tabZakat)}
                       </span>
                     </button>
-                  ) : (
+                  ) : demoAuthAllowed ? (
                     <button
                       type="button"
                       onClick={() => handleQuickRoleSwitch("editor")}
@@ -5163,7 +5139,7 @@ function AdminControlCenterInner() {
                         {ui.selectRole}: {tp(lang, RBAC_ROLES.editor.label)}
                       </span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -5262,7 +5238,7 @@ function AdminControlCenterInner() {
               {/* Filter Currencies */}
               <div className="relative text-xs max-w-sm">
                 <Filter
-                  className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                  className="w-3.5 h-3.5 absolute start-3 top-1/2 -translate-y-1/2"
                   style={{ color: "var(--text-muted)" }}
                 />
                 <input
@@ -5271,7 +5247,7 @@ function AdminControlCenterInner() {
                   onChange={(e) => setCurrencySearch(e.target.value)}
                   placeholder="Filter 12 currencies (USD, INR, PKR, GBP, SAR…)"
                   aria-label="Filter currencies"
-                  className="w-full pl-8 pr-3 py-2 rounded-xl border bg-transparent"
+                  className="w-full ps-8 pe-3 py-2 rounded-xl border bg-transparent"
                   style={{ borderColor: "var(--border-hairline)" }}
                 />
               </div>
@@ -5281,17 +5257,17 @@ function AdminControlCenterInner() {
                 <table className="w-full text-xs border-collapse min-w-[860px]">
                   <thead>
                     <tr
-                      className="border-b text-left"
+                      className="border-b text-start"
                       style={{ borderColor: "var(--border-hairline)", color: "var(--text-muted)" }}
                     >
-                      <th className="py-2.5 pr-3">Currency</th>
+                      <th className="py-2.5 pe-3">Currency</th>
                       <th className="py-2.5 px-2">Gold 24K / g</th>
                       <th className="py-2.5 px-2">Silver / g</th>
                       <th className="py-2.5 px-2">Wheat / kg</th>
                       <th className="py-2.5 px-2">Dates / kg</th>
                       <th className="py-2.5 px-2">Raisins / kg</th>
                       <th className="py-2.5 px-2">Barley / kg</th>
-                      <th className="py-2.5 pl-2 text-right">Computed Silver Nisab</th>
+                      <th className="py-2.5 ps-2 text-end">Computed Silver Nisab</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -5304,7 +5280,7 @@ function AdminControlCenterInner() {
                           className="border-b"
                           style={{ borderColor: "var(--border-hairline)" }}
                         >
-                          <td className="py-2.5 pr-3">
+                          <td className="py-2.5 pe-3">
                             <div className="font-bold">
                               {cur.code} ({cur.symbol.trim()})
                             </div>
@@ -5338,7 +5314,7 @@ function AdminControlCenterInner() {
                             </td>
                           ))}
                           <td
-                            className="py-2.5 pl-2 text-right font-extrabold tabular-nums"
+                            className="py-2.5 ps-2 text-end font-extrabold tabular-nums"
                             style={{ color: "var(--accent-gold)" }}
                           >
                             {cur.symbol}
@@ -5393,7 +5369,7 @@ function AdminControlCenterInner() {
                       <Save className="w-4 h-4" />
                       <span>{tp(lang, "Save")}</span>
                     </button>
-                  ) : (
+                  ) : demoAuthAllowed ? (
                     <button
                       type="button"
                       onClick={() => handleQuickRoleSwitch("super_admin")}
@@ -5404,7 +5380,7 @@ function AdminControlCenterInner() {
                         {ui.selectRole}: {tp(lang, RBAC_ROLES.super_admin.label)}
                       </span>
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
@@ -5598,18 +5574,18 @@ function AdminControlCenterInner() {
                   </button>
                   <span
                     className={`badge-pill ${
-                      (auditVerifyStatus ? auditVerifyStatus.valid : auditChainIntact)
+                      !auditVerifyStatus
+                        ? "badge-gold"
+                        : auditVerifyStatus.valid
                         ? "badge-emerald"
                         : "badge-crimson"
                     }`}
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    {auditVerifyStatus
-                      ? auditVerifyStatus.valid
-                        ? `Verified (${auditVerifyStatus.checkedCount})`
-                        : "Hash Link Mismatch"
-                      : auditChainIntact
-                      ? "SHA-256 Chain Intact"
+                    {!auditVerifyStatus
+                      ? "Verifying SHA-256…"
+                      : auditVerifyStatus.valid
+                      ? `SHA-256 Verified (${auditVerifyStatus.checkedCount})`
                       : "Hash Link Mismatch"}
                   </span>
                 </div>
@@ -5617,7 +5593,7 @@ function AdminControlCenterInner() {
 
               <div className="relative text-xs">
                 <Search
-                  className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+                  className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2"
                   style={{ color: "var(--text-muted)" }}
                 />
                 <input
@@ -5626,12 +5602,12 @@ function AdminControlCenterInner() {
                   onChange={(e) => setAuditSearch(e.target.value)}
                   placeholder={`${tp(lang, "Search")}…`}
                   aria-label={tp(lang, "Search")}
-                  className="w-full pl-9 pr-3 py-2.5 rounded-xl border bg-transparent"
+                  className="w-full ps-9 pe-3 py-2.5 rounded-xl border bg-transparent"
                   style={{ borderColor: "var(--border-hairline)" }}
                 />
               </div>
 
-              <div className="space-y-2.5 max-h-[620px] overflow-y-auto pr-1 text-xs">
+              <div className="space-y-2.5 max-h-[620px] overflow-y-auto pe-1 text-xs">
                 {filteredAuditLogs.map((log, idx) => (
                   <div
                     key={log.id}
@@ -5734,7 +5710,7 @@ function AdminControlCenterInner() {
                   Export a portable JSON snapshot of Auliya profiles, Urs events, Barsi memorials, Home layout, Nisab rates, and SHA-256 audit logs, or restore the clean Sanctuary seed.
                 </p>
 
-                {!canSnapshotDb && (
+                {demoAuthAllowed && !canSnapshotDb && (
                   <button
                     type="button"
                     onClick={() => handleQuickRoleSwitch("super_admin")}

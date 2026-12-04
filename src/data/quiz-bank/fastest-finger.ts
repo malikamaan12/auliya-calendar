@@ -143,12 +143,12 @@ export const FASTEST_FINGER_BANK: FastestFingerChallenge[] = [
   {
     id: "ff-12",
     prompt:
-      "Arrange these 4 rites of Hajj in order from 8th Dhul-Hijjah through 10th Dhul-Hijjah:",
+      "Arrange these 4 rites of Hajj in chronological sequence from Yawm at-Tarwiyah through Yawm an-Nahr:",
     items: [
-      "Rami of Jamarat al-Aqabah & Qurbani (10th Dhul-Hijjah)",
-      "Proceeding to Mina in Ihram (8th Dhul-Hijjah)",
-      "Night stay at Muzdalifah (Night before 10th)",
-      "Wuquf-e-Arafah (9th Dhul-Hijjah)",
+      "Rami of Jamarat al-Aqabah & Qurbani at Mina",
+      "Proceeding to Mina in Ihram on Yawm at-Tarwiyah",
+      "Night stay under the open sky at Muzdalifah",
+      "Wuquf (Standing in supplication) on the plain of Arafah",
     ],
     correctOrder: [1, 3, 2, 0],
     explanation:
@@ -171,12 +171,12 @@ export const FASTEST_FINGER_BANK: FastestFingerChallenge[] = [
   {
     id: "ff-14",
     prompt:
-      "Arrange these 4 great Sunni Saints chronologically from earliest century to latest:",
+      "Arrange these 4 great Sunni Saints chronologically from earliest era to latest:",
     items: [
-      "Ala Hazrat Imam Ahmad Raza Khan (14th Century AH)",
-      "Data Ganj Bakhsh Ali Hujwiri (5th Century AH)",
-      "Mujaddid Alf Thani Shaykh Ahmad Sirhindi (11th Century AH)",
-      "Ghaus-e-Azam Shaykh Abdul Qadir Jilani (6th Century AH)",
+      "Ala Hazrat Imam Ahmad Raza Khan Barelvi",
+      "Data Ganj Bakhsh Sayyid Ali Hujwiri",
+      "Mujaddid Alf Thani Shaykh Ahmad Sirhindi",
+      "Ghaus-e-Azam Shaykh Abdul Qadir Jilani",
     ],
     correctOrder: [1, 3, 2, 0],
     explanation:
@@ -187,10 +187,10 @@ export const FASTEST_FINGER_BANK: FastestFingerChallenge[] = [
     prompt:
       "Arrange these 4 Surahs from shortest Ayah count to longest Ayah count:",
     items: [
-      "Surah Al-Baqarah (286 Ayahs)",
-      "Surah Al-Kawthar (3 Ayahs)",
-      "Surah Ya-Sin (83 Ayahs)",
-      "Surah Al-Fatihah (7 Ayahs)",
+      "Surah Al-Baqarah",
+      "Surah Al-Kawthar",
+      "Surah Ya-Sin",
+      "Surah Al-Fatihah",
     ],
     correctOrder: [1, 3, 2, 0],
     explanation:

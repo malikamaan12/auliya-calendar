@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -25,10 +25,12 @@ import {
   HeartHandshake,
   History,
   Info,
+  KeyRound,
   Landmark,
   Lock,
   Minus,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Scale,
@@ -44,9 +46,14 @@ import {
   XCircle,
 } from "lucide-react";
 import { useApp } from "@/lib/store";
-import { HIJRI_MONTHS } from "@/lib/hijri";
+import { HIJRI_MONTHS, hijriDaysUntil } from "@/lib/hijri";
 import { formatLocalizedHijriMonth, LangCode, t, tp } from "@/lib/i18n";
-import { decryptZakatPayload, encryptZakatPayload, sha256Hex } from "@/lib/crypto-integrity";
+import {
+  decryptZakatPayload,
+  encryptZakatPayload,
+  isPassphraseProtectedBlob,
+  sha256Hex,
+} from "@/lib/crypto-integrity";
 import type { ZakatCurrencyConfig } from "@/lib/backend-types";
 
 /* -------------------------------------------------------------------------- */
@@ -56,10 +63,10 @@ import type { ZakatCurrencyConfig } from "@/lib/backend-types";
 type StudioTab = "calculator" | "ledger" | "fitrah" | "ushr";
 type WeightUnit = "grams" | "tola" | "oz";
 type CalendarBasis = "lunar" | "solar";
-type GoldKarat = "24K" | "22K" | "21K" | "18K" | "14K";
+type GoldKarat = "24K" | "22K" | "21K" | "18K" | "14K" | "10K";
 type SharesValuationMode = "trading_100" | "longterm_30";
 type FitrahCommodityId = "wheat" | "barley" | "dates" | "raisins";
-type IrrigationMode = "natural_10" | "irrigated_5";
+type IrrigationMode = "natural_10" | "mixed_7_5" | "irrigated_5";
 type MasarifFilter = "all" | "eligible" | "ineligible" | "special";
 
 type DisbursementCategory =
@@ -83,6 +90,9 @@ interface DisbursementEntry {
   date: string;
   amount: number;
   tamlikConfirmed: boolean;
+  isZakatDischarge?: boolean;
+  currencyCode?: string;
+  currencySymbol?: string;
 }
 
 interface RateOverrideEntry {
@@ -156,9 +166,10 @@ const KARAT_FACTORS: Record<GoldKarat, number> = {
   "21K": 21 / 24,
   "18K": 18 / 24,
   "14K": 14 / 24,
+  "10K": 10 / 24,
 };
 
-const GOLD_KARATS: GoldKarat[] = ["24K", "22K", "21K", "18K", "14K"];
+const GOLD_KARATS: GoldKarat[] = ["24K", "22K", "21K", "18K", "14K", "10K"];
 
 const DISBURSEMENT_CATEGORIES: DisbursementCategory[] = [
   "Fuqara & Masakin",
@@ -295,15 +306,6 @@ function formatMoney(val: number, symbol: string, decimals = 2): string {
     minimumFractionDigits: safe % 1 === 0 ? 0 : Math.min(2, decimals),
     maximumFractionDigits: decimals,
   })}`;
-}
-
-function hijriDayOfYearApprox(month: number, day: number): number {
-  let acc = 0;
-  const clampedM = Math.max(1, Math.min(12, month));
-  for (let i = 0; i < clampedM - 1; i++) {
-    acc += i % 2 === 0 ? 30 : 29;
-  }
-  return acc + Math.max(1, Math.min(30, day));
 }
 
 function tl(lang: LangCode, key: string, fallback: string): string {
@@ -1378,31 +1380,28 @@ function ZakatStudioInner() {
     null
   );
 
-  // Tab 1: Itemized Gold Vault
-  const [goldItems, setGoldItems] = useState<GoldVaultItem[]>([
-    { id: "g-1", label: "Personal Jewelry & Ornaments", weight: 25, karat: "22K" },
-    { id: "g-2", label: "Gold Coins / Bullion", weight: 10, karat: "24K" },
-  ]);
+  // Tab 1: Itemized Gold Vault (clean zero defaults — user can load a sample portfolio with 1 click)
+  const [goldItems, setGoldItems] = useState<GoldVaultItem[]>([]);
 
   // Tab 1: Silver Vault (stored in active weightUnit)
-  const [silver999, setSilver999] = useState<number>(80);
-  const [silver925, setSilver925] = useState<number>(40);
+  const [silver999, setSilver999] = useState<number>(0);
+  const [silver925, setSilver925] = useState<number>(0);
 
   // Tab 1: Liquid & Investment Assets
-  const [cashInHand, setCashInHand] = useState<number>(650);
-  const [bankAccounts, setBankAccounts] = useState<number>(3200);
+  const [cashInHand, setCashInHand] = useState<number>(0);
+  const [bankAccounts, setBankAccounts] = useState<number>(0);
   const [foreignCurrency, setForeignCurrency] = useState<number>(0);
-  const [tradeInventory, setTradeInventory] = useState<number>(1500);
-  const [halalSharesValue, setHalalSharesValue] = useState<number>(2000);
+  const [tradeInventory, setTradeInventory] = useState<number>(0);
+  const [halalSharesValue, setHalalSharesValue] = useState<number>(0);
   const [sharesMode, setSharesMode] = useState<SharesValuationMode>("longterm_30");
-  const [receivablesStrong, setReceivablesStrong] = useState<number>(400);
+  const [receivablesStrong, setReceivablesStrong] = useState<number>(0);
   const [retirementAccessible, setRetirementAccessible] = useState<number>(0);
 
   // Tab 1: Deductible Hanafi Liabilities
-  const [immediateDebts, setImmediateDebts] = useState<number>(300);
+  const [immediateDebts, setImmediateDebts] = useState<number>(0);
   const [supplierPayables, setSupplierPayables] = useState<number>(0);
   const [unpaidMahr, setUnpaidMahr] = useState<number>(0);
-  const [dueBillsTaxes, setDueBillsTaxes] = useState<number>(180);
+  const [dueBillsTaxes, setDueBillsTaxes] = useState<number>(0);
   const [unpaidPriorZakat, setUnpaidPriorZakat] = useState<number>(0);
 
   // Interactive Donut Slice Highlight
@@ -1418,6 +1417,10 @@ function ZakatStudioInner() {
 
   const [vaultSnapshots, setVaultSnapshots] = useState<EncryptedZakatSnapshot[]>([]);
   const [vaultHydrated, setVaultHydrated] = useState(false);
+  const [vaultPassphrase, setVaultPassphrase] = useState("");
+  const [vaultLocked, setVaultLocked] = useState(false);
+  const [vaultUnlockError, setVaultUnlockError] = useState<string | null>(null);
+  const [vaultProtectedByPassphrase, setVaultProtectedByPassphrase] = useState(false);
   const [expandedSnapshotId, setExpandedSnapshotId] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
@@ -1435,20 +1438,41 @@ function ZakatStudioInner() {
 
   // Tab 4: Ushr & Masarif Checker
   const [ushrInputMode, setUshrInputMode] = useState<"value" | "quantity">("value");
-  const [ushrHarvestValue, setUshrHarvestValue] = useState<number>(5000);
-  const [ushrHarvestKg, setUshrHarvestKg] = useState<number>(1200);
-  const [ushrPricePerKg, setUshrPricePerKg] = useState<number>(2.5);
+  const [ushrHarvestValue, setUshrHarvestValue] = useState<number>(0);
+  const [ushrHarvestKg, setUshrHarvestKg] = useState<number>(0);
+  const [ushrPricePerKg, setUshrPricePerKg] = useState<number>(0);
   const [ushrIrrigation, setUshrIrrigation] = useState<IrrigationMode>("natural_10");
   const [masarifSearch, setMasarifSearch] = useState<string>("");
   const [masarifFilter, setMasarifFilter] = useState<MasarifFilter>("all");
 
-  // Show temporary banner helper
-  const flashBanner = useCallback((msg: string) => {
-    setStatusBanner(msg);
-    setTimeout(() => {
-      setStatusBanner((curr) => (curr === msg ? null : curr));
-    }, 4200);
+  const timersRef = useRef<number[]>([]);
+  const xpClaimedSessionRef = useRef<Set<string>>(new Set());
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => {
+      timersRef.current = timersRef.current.filter((tId) => tId !== id);
+      fn();
+    }, ms);
+    timersRef.current.push(id);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      timersRef.current.forEach((id) => window.clearTimeout(id));
+      timersRef.current = [];
+    };
+  }, []);
+
+  // Show temporary banner helper
+  const flashBanner = useCallback(
+    (msg: string) => {
+      setStatusBanner(msg);
+      scheduleTimeout(() => {
+        setStatusBanner((curr) => (curr === msg ? null : curr));
+      }, 4200);
+    },
+    [scheduleTimeout]
+  );
 
   // Hydrate AES-256-GCM Encrypted Vault from localStorage (`auliya_encrypted_zakat_v2`)
   useEffect(() => {
@@ -1457,16 +1481,23 @@ function ZakatStudioInner() {
       try {
         const raw = localStorage.getItem(VAULT_STORAGE_KEY);
         if (raw) {
-          const decrypted = await decryptZakatPayload<
-            EncryptedVaultEnvelope | EncryptedZakatSnapshot[]
-          >(raw);
-          if (!cancelled && decrypted) {
-            if (Array.isArray(decrypted)) {
-              setVaultSnapshots(decrypted);
-            } else if (Array.isArray(decrypted.snapshots)) {
-              setVaultSnapshots(decrypted.snapshots);
-              if (Array.isArray(decrypted.activeDisbursements)) {
-                setDisbursements(decrypted.activeDisbursements);
+          if (isPassphraseProtectedBlob(raw)) {
+            if (!cancelled) {
+              setVaultLocked(true);
+              setVaultProtectedByPassphrase(true);
+            }
+          } else {
+            const decrypted = await decryptZakatPayload<
+              EncryptedVaultEnvelope | EncryptedZakatSnapshot[]
+            >(raw);
+            if (!cancelled && decrypted) {
+              if (Array.isArray(decrypted)) {
+                setVaultSnapshots(decrypted);
+              } else if (Array.isArray(decrypted.snapshots)) {
+                setVaultSnapshots(decrypted.snapshots);
+                if (Array.isArray(decrypted.activeDisbursements)) {
+                  setDisbursements(decrypted.activeDisbursements);
+                }
               }
             }
           }
@@ -1484,7 +1515,44 @@ function ZakatStudioInner() {
     };
   }, []);
 
-  // Persist envelope helper
+  const handleUnlockVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setVaultUnlockError(null);
+    const pass = vaultPassphrase.trim();
+    if (!pass) {
+      setVaultUnlockError("Enter your vault passphrase to decrypt saved assessments.");
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(VAULT_STORAGE_KEY);
+      if (!raw) {
+        setVaultLocked(false);
+        return;
+      }
+      const decrypted = await decryptZakatPayload<
+        EncryptedVaultEnvelope | EncryptedZakatSnapshot[]
+      >(raw, pass);
+      if (!decrypted) {
+        setVaultUnlockError("Incorrect passphrase or corrupted vault data.");
+        return;
+      }
+      if (Array.isArray(decrypted)) {
+        setVaultSnapshots(decrypted);
+      } else if (Array.isArray(decrypted.snapshots)) {
+        setVaultSnapshots(decrypted.snapshots);
+        if (Array.isArray(decrypted.activeDisbursements)) {
+          setDisbursements(decrypted.activeDisbursements);
+        }
+      }
+      setVaultLocked(false);
+      setVaultProtectedByPassphrase(true);
+      flashBanner("Passphrase-protected Zakat Vault unlocked.");
+    } catch {
+      setVaultUnlockError("Incorrect passphrase or corrupted vault data.");
+    }
+  };
+
+  // Persist envelope helper (PBKDF2-SHA256 + AES-256-GCM when passphrase set, else device-local)
   const persistEncryptedEnvelope = useCallback(
     async (
       nextSnapshots: EncryptedZakatSnapshot[],
@@ -1494,7 +1562,9 @@ function ZakatStudioInner() {
         snapshots: nextSnapshots,
         activeDisbursements: nextDisbursements,
       };
-      const blob = await encryptZakatPayload(envelope);
+      const pass = vaultPassphrase.trim() || undefined;
+      const blob = await encryptZakatPayload(envelope, pass);
+      setVaultProtectedByPassphrase(Boolean(pass));
       try {
         localStorage.setItem(VAULT_STORAGE_KEY, blob);
       } catch {
@@ -1502,7 +1572,7 @@ function ZakatStudioInner() {
       }
       return blob;
     },
-    []
+    [vaultPassphrase]
   );
 
   // Active Currency Resolution from backend.zakatConfig
@@ -1535,6 +1605,50 @@ function ZakatStudioInner() {
   const displayedSilverPerUnit = Number(
     (effectiveSilverPerGram * unitMeta.gramsFactor).toFixed(effectiveSilverPerGram >= 50 ? 2 : 3)
   );
+
+  const handleLoadSamplePortfolio = () => {
+    const invFactor = 1 / UNIT_META[weightUnit].gramsFactor;
+    const toUnit = (g: number) => Number((g * invFactor).toFixed(3));
+    setGoldItems([
+      { id: "sample-g-1", label: "Personal Jewelry & Ornaments", weight: toUnit(25), karat: "22K" },
+      { id: "sample-g-2", label: "Gold Coins / Bullion", weight: toUnit(10), karat: "24K" },
+    ]);
+    setSilver999(toUnit(80));
+    setSilver925(toUnit(40));
+    setCashInHand(650);
+    setBankAccounts(3200);
+    setForeignCurrency(0);
+    setTradeInventory(1500);
+    setHalalSharesValue(2000);
+    setSharesMode("longterm_30");
+    setReceivablesStrong(400);
+    setRetirementAccessible(0);
+    setImmediateDebts(300);
+    setSupplierPayables(0);
+    setUnpaidMahr(0);
+    setDueBillsTaxes(180);
+    setUnpaidPriorZakat(0);
+    flashBanner("Loaded sample portfolio — edit or clear to enter your own balances.");
+  };
+
+  const handleClearAllBalances = () => {
+    setGoldItems([]);
+    setSilver999(0);
+    setSilver925(0);
+    setCashInHand(0);
+    setBankAccounts(0);
+    setForeignCurrency(0);
+    setTradeInventory(0);
+    setHalalSharesValue(0);
+    setReceivablesStrong(0);
+    setRetirementAccessible(0);
+    setImmediateDebts(0);
+    setSupplierPayables(0);
+    setUnpaidMahr(0);
+    setDueBillsTaxes(0);
+    setUnpaidPriorZakat(0);
+    flashBanner("Cleared all asset and liability balances to 0.");
+  };
 
   // Convert vault weights cleanly when user switches Grams <-> Tola <-> Troy Oz
   const handleWeightUnitChange = useCallback(
@@ -1585,7 +1699,8 @@ function ZakatStudioInner() {
     setSpotMessage(null);
   };
 
-  // Live FX Spot Benchmark Query (`https://open.er-api.com/v6/latest/USD`)
+  // Live FX Currency Exchange Sync (`https://open.er-api.com/v6/latest/USD`)
+  // Note: Converts reference USD bullion benchmarks via live FX; users should confirm local bullion spot manually.
   const handleFetchLiveSpot = async () => {
     setSpotLoading(true);
     setSpotMessage(null);
@@ -1637,16 +1752,16 @@ function ZakatStudioInner() {
       const currApplied = nextMap[activeCurrency.code];
       if (currApplied) {
         setSpotMessage({
-          tone: "emerald",
+          tone: "gold",
           text:
             activeCurrency.code === "USD"
-              ? `Live USD benchmark verified (${activeCurrency.symbol}${currApplied.goldPerGram24K}/g 24K Gold • ${activeCurrency.symbol}${currApplied.silverPerGram}/g Silver).`
-              : `Live FX synced (1 USD = ${currApplied.fxRate?.toFixed(2)} ${activeCurrency.code}) • ${activeCurrency.symbol}${currApplied.goldPerGram24K}/g Gold, ${activeCurrency.symbol}${currApplied.silverPerGram}/g Silver.`,
+              ? `FX currency exchange rates synced — confirm today's local Gold & Silver bullion rates manually (reference: ${activeCurrency.symbol}${currApplied.goldPerGram24K}/g Gold • ${activeCurrency.symbol}${currApplied.silverPerGram}/g Silver).`
+              : `FX currency exchange rates synced (1 USD = ${currApplied.fxRate?.toFixed(2)} ${activeCurrency.code}) — confirm today's local Gold & Silver bullion rates manually.`,
         });
       } else {
         setSpotMessage({
           tone: "gold",
-          text: `FX synced — using standard benchmark rate for ${activeCurrency.code}. Adjust manually if your local bullion market differs.`,
+          text: `FX currency exchange rates synced — confirm today's local Gold & Silver bullion rates manually for ${activeCurrency.code}.`,
         });
       }
     } catch {
@@ -1658,7 +1773,7 @@ function ZakatStudioInner() {
       });
       setSpotMessage({
         tone: "gold",
-        text: `Live FX feed unavailable — using standard benchmark (${activeCurrency.symbol}${activeCurrency.goldPerGram24K}/g 24K Gold • ${activeCurrency.symbol}${activeCurrency.silverPerGram}/g Silver).`,
+        text: `Live FX feed unavailable — using reference rates (${activeCurrency.symbol}${activeCurrency.goldPerGram24K}/g Gold • ${activeCurrency.symbol}${activeCurrency.silverPerGram}/g Silver). Confirm your local bullion rate manually.`,
       });
     } finally {
       setSpotLoading(false);
@@ -1666,32 +1781,45 @@ function ZakatStudioInner() {
   };
 
   /* ------------------------------------------------------------------------ */
-  /* Core Hanafi Zakat Telemetry Calculation                                  */
+  /* Core Hanafi Zakat Telemetry Calculation (Bahar-e-Shariat Part 5)         */
   /* ------------------------------------------------------------------------ */
 
   const calc = useMemo(() => {
     const gFactor = UNIT_META[weightUnit].gramsFactor;
 
+    // Hanafi Alloy Predominance (Ghalabah — Bahar-e-Shariat Part 5):
+    // When gold is > 50% of an alloy (> 12K, i.e., 14K/18K/21K/22K/24K), gold predominates
+    // and 100% of the gross alloy weight counts as gold for Hanafi Nisab and Zakat.
+    // Alloys <= 50% (e.g. 10K) are counted proportionally by pure gold content.
     const itemizedGold = goldItems.map((item) => {
       const grossGrams = Math.max(0, item.weight) * gFactor;
-      const pure24KGrams = grossGrams * KARAT_FACTORS[item.karat];
-      const value = pure24KGrams * effectiveGoldPerGram;
+      const factor = KARAT_FACTORS[item.karat] ?? 1;
+      const isPredominant = factor > 0.5;
+      const pure24KGrams = grossGrams * factor;
+      const hanafiZakatableGrams = isPredominant ? grossGrams : pure24KGrams;
+      const value = hanafiZakatableGrams * effectiveGoldPerGram;
       return {
         ...item,
         grossGrams,
         pure24KGrams,
+        hanafiZakatableGrams,
+        isPredominant,
         value,
       };
     });
 
     const totalGoldGrossGrams = itemizedGold.reduce((acc, i) => acc + i.grossGrams, 0);
     const totalPureGoldGrams = itemizedGold.reduce((acc, i) => acc + i.pure24KGrams, 0);
+    const totalHanafiGoldGrams = itemizedGold.reduce((acc, i) => acc + i.hanafiZakatableGrams, 0);
     const goldValue = itemizedGold.reduce((acc, i) => acc + i.value, 0);
 
+    // Silver Ghalabah: both 999 (99.9%) and 925 sterling (92.5%) are > 50% silver,
+    // so 100% of gross alloy weight counts as silver under Hanafi Fiqh.
     const silver999Grams = Math.max(0, silver999) * gFactor;
     const silver925Grams = Math.max(0, silver925) * gFactor;
     const pureSilverGrams = silver999Grams + silver925Grams * 0.925;
-    const silverValue = pureSilverGrams * effectiveSilverPerGram;
+    const hanafiSilverGrams = silver999Grams + silver925Grams;
+    const silverValue = hanafiSilverGrams * effectiveSilverPerGram;
 
     const cashTotal =
       Math.max(0, cashInHand) + Math.max(0, bankAccounts) + Math.max(0, foreignCurrency);
@@ -1720,9 +1848,9 @@ function ZakatStudioInner() {
     const goldNisabValue = zakatConfig.goldNisabGrams * effectiveGoldPerGram;
 
     // Hanafi Dhamm & Anfa' lil-Fuqara Rule:
-    // Gold Nisab applies ONLY if the person owns pure gold alone with zero silver, cash, trade goods, or receivables.
+    // Gold Nisab applies ONLY if the person owns gold alone with zero silver, cash, trade goods, or receivables.
     const nonGoldAssetsSum = silverValue + cashTotal + businessTotal + receivablesTotal;
-    const onlyPureGold = totalPureGoldGrams > 0 && nonGoldAssetsSum === 0;
+    const onlyPureGold = totalHanafiGoldGrams > 0 && nonGoldAssetsSum === 0;
 
     const activeNisabType: "gold" | "silver" = onlyPureGold ? "gold" : "silver";
     const activeNisabValue = onlyPureGold ? goldNisabValue : silverNisabValue;
@@ -1737,7 +1865,19 @@ function ZakatStudioInner() {
         : zakatConfig.solarRatePercent;
 
     const zakatDue = isSahibNisab ? netZakatableWealth * (zakatRatePercent / 100) : 0;
-    const totalPaid = disbursements.reduce((acc, d) => acc + d.amount, 0);
+
+    // Only disbursements in the active currency with unconditional Tamlik confirmed discharge Fard Zakat
+    const totalPaid = disbursements.reduce((acc, d) => {
+      const sameCurrency = !d.currencyCode || d.currencyCode === activeCurrency.code;
+      const isValidZakat = d.tamlikConfirmed && d.isZakatDischarge !== false;
+      return sameCurrency && isValidZakat ? acc + d.amount : acc;
+    }, 0);
+    const voluntarySadaqahTotal = disbursements.reduce((acc, d) => {
+      const sameCurrency = !d.currencyCode || d.currencyCode === activeCurrency.code;
+      const isValidZakat = d.tamlikConfirmed && d.isZakatDischarge !== false;
+      return sameCurrency && !isValidZakat ? acc + d.amount : acc;
+    }, 0);
+
     const remainingDue = Math.max(0, zakatDue - totalPaid);
     const surplusSadaqah = Math.max(0, totalPaid - zakatDue);
     const paidProgressPct =
@@ -1747,10 +1887,12 @@ function ZakatStudioInner() {
       itemizedGold,
       totalGoldGrossGrams,
       totalPureGoldGrams,
+      totalHanafiGoldGrams,
       goldValue,
       silver999Grams,
       silver925Grams,
       pureSilverGrams,
+      hanafiSilverGrams,
       silverValue,
       cashTotal,
       effectiveSharesValue,
@@ -1769,6 +1911,7 @@ function ZakatStudioInner() {
       zakatRatePercent,
       zakatDue,
       totalPaid,
+      voluntarySadaqahTotal,
       remainingDue,
       surplusSadaqah,
       paidProgressPct,
@@ -1799,6 +1942,7 @@ function ZakatStudioInner() {
     zakatConfig.solarRatePercent,
     calendarBasis,
     disbursements,
+    activeCurrency.code,
   ]);
 
   /* ------------------------------------------------------------------------ */
@@ -1847,19 +1991,18 @@ function ZakatStudioInner() {
   const focusedDonutSeg = donutSegments.find((s) => s.id === activeDonutId) || null;
 
   /* ------------------------------------------------------------------------ */
-  /* Hijri Hawl Countdown Telemetry (Pure Deterministic Calculation)          */
+  /* Hijri Hawl Countdown Telemetry (Unified 354-day lunar calculation)       */
   /* ------------------------------------------------------------------------ */
 
   const hawlTelemetry = useMemo(() => {
     const isToday = hijri.month === hawlHijriMonth && hijri.day === hawlHijriDay;
-    const currIdx = hijriDayOfYearApprox(hijri.month, hijri.day);
-    const targetIdx = hijriDayOfYearApprox(hawlHijriMonth, hawlHijriDay);
     const daysRemaining = isToday
       ? 0
-      : targetIdx > currIdx
-      ? targetIdx - currIdx
-      : 354 - currIdx + targetIdx;
-    const nextHijriYear = targetIdx >= currIdx ? hijri.year : hijri.year + 1;
+      : hijriDaysUntil(hijri.month, hijri.day, hawlHijriMonth, hawlHijriDay);
+    const targetPassedThisYear =
+      hawlHijriMonth < hijri.month ||
+      (hawlHijriMonth === hijri.month && hawlHijriDay < hijri.day);
+    const nextHijriYear = targetPassedThisYear ? hijri.year + 1 : hijri.year;
     const cycleCompletedPct = Math.min(
       100,
       Math.max(0, Math.round(((354 - daysRemaining) / 354) * 100))
@@ -1944,7 +2087,9 @@ function ZakatStudioInner() {
     Math.max(0, familyAdults) + Math.max(0, familyMinors) + Math.max(0, familyNewborns);
   const perPersonFitrah = selectedCommodity.kg * selectedCommodity.pricePerKg;
   const totalFamilyFitrah = perPersonFitrah * totalFamilyMembers;
-  const totalFidyahDue = Math.max(0, fidyahMissedFasts) * perPersonFitrah;
+  const totalFidyahDue = shaykhFaniAcknowledged
+    ? Math.max(0, fidyahMissedFasts) * perPersonFitrah
+    : 0;
   const kaffarahFast60Value = 60 * perPersonFitrah;
   const kaffarahOath10Value = 10 * perPersonFitrah;
 
@@ -1953,7 +2098,12 @@ function ZakatStudioInner() {
       ushrInputMode === "value"
         ? Math.max(0, ushrHarvestValue)
         : Math.max(0, ushrHarvestKg) * Math.max(0, ushrPricePerKg);
-    const ratePct = ushrIrrigation === "natural_10" ? 10 : 5;
+    const ratePct =
+      ushrIrrigation === "natural_10"
+        ? 10
+        : ushrIrrigation === "mixed_7_5"
+        ? 7.5
+        : 5;
     const dueValue = grossValue * (ratePct / 100);
     const dueKg =
       ushrInputMode === "quantity" ? Math.max(0, ushrHarvestKg) * (ratePct / 100) : null;
@@ -2006,6 +2156,10 @@ function ZakatStudioInner() {
   };
 
   const handleSaveEncryptedSnapshot = async () => {
+    if (vaultLocked) {
+      flashBanner("Unlock your passphrase-protected vault first before saving new snapshots.");
+      return;
+    }
     const corePayload = {
       hijri: hijri.formatted,
       currency: activeCurrency.code,
@@ -2015,6 +2169,7 @@ function ZakatStudioInner() {
       ts: Date.now(),
     };
     const digest = (await sha256Hex(JSON.stringify(corePayload))).slice(0, 16);
+    const hasPass = Boolean(vaultPassphrase.trim());
 
     const newSnapshot: EncryptedZakatSnapshot = {
       id: `zk_snap_${Date.now()}`,
@@ -2038,7 +2193,7 @@ function ZakatStudioInner() {
       totalPaid: calc.totalPaid,
       remainingDue: calc.remainingDue,
       sha256Digest: digest,
-      cipherPreview: "AES-256-GCM",
+      cipherPreview: hasPass ? "PBKDF2+AES-256-GCM" : "device-local",
       stateSnapshot: {
         goldItems,
         silver999,
@@ -2061,21 +2216,18 @@ function ZakatStudioInner() {
     };
 
     const nextList = [newSnapshot, ...vaultSnapshots].slice(0, 20);
-    const encryptedBlob = await persistEncryptedEnvelope(nextList, disbursements);
-    let ctSnippet = "AES-256-GCM";
-    try {
-      const parsed = JSON.parse(encryptedBlob) as { ct?: string };
-      if (parsed.ct) ctSnippet = parsed.ct.slice(0, 22);
-    } catch {
-      // keep default label
+    await persistEncryptedEnvelope(nextList, disbursements);
+    setVaultSnapshots(nextList);
+
+    if (!xpClaimedSessionRef.current.has("zakat-snapshot")) {
+      xpClaimedSessionRef.current.add("zakat-snapshot");
+      awardXp(xpZakatReward, "Zakat Assessment Saved");
     }
-    const finalizedList = nextList.map((s, idx) =>
-      idx === 0 ? { ...s, cipherPreview: ctSnippet } : s
+    flashBanner(
+      hasPass
+        ? "Saved with PBKDF2-SHA256 + AES-256-GCM passphrase encryption on this device."
+        : "Saved locally on this device (set a Vault Passphrase for password-based AES-256-GCM encryption)."
     );
-    await persistEncryptedEnvelope(finalizedList, disbursements);
-    setVaultSnapshots(finalizedList);
-    awardXp(xpZakatReward, "Encrypted Zakat Snapshot Saved");
-    flashBanner("AES-256-GCM encrypted assessment saved privately on this device.");
   };
 
   const handleRestoreSnapshot = (snap: EncryptedZakatSnapshot) => {
@@ -2130,6 +2282,9 @@ function ZakatStudioInner() {
       date: payDate || todayIso,
       amount: amt,
       tamlikConfirmed: payTamlik,
+      isZakatDischarge: payTamlik,
+      currencyCode: activeCurrency.code,
+      currencySymbol: activeCurrency.symbol,
     };
 
     const nextDisb = [entry, ...disbursements];
@@ -2137,13 +2292,22 @@ function ZakatStudioInner() {
     setPayAmount("");
     setPayRecipient("");
     await persistEncryptedEnvelope(vaultSnapshots, nextDisb);
-    awardXp(
-      Math.max(25, Math.round(xpZakatReward * 0.65)),
-      `Zakat Disbursed: ${entry.category}`
-    );
-    flashBanner(
-      `Recorded ${formatMoney(amt, activeCurrency.symbol)} Tamlik disbursement to ${entry.recipient}.`
-    );
+    if (!xpClaimedSessionRef.current.has("zakat-disbursed")) {
+      xpClaimedSessionRef.current.add("zakat-disbursed");
+      awardXp(
+        Math.max(25, Math.round(xpZakatReward * 0.65)),
+        "Zakat Disbursement Recorded"
+      );
+    }
+    if (payTamlik) {
+      flashBanner(
+        `Recorded ${formatMoney(amt, activeCurrency.symbol)} Tamlik Zakat disbursement to ${entry.recipient}.`
+      );
+    } else {
+      flashBanner(
+        `Logged ${formatMoney(amt, activeCurrency.symbol)} as voluntary Sadaqah/Lillah (Tamlik unconfirmed — does NOT reduce Fard Zakat remaining balance).`
+      );
+    }
   };
 
   const handleDeleteDisbursement = async (id: string) => {
@@ -2166,11 +2330,11 @@ function ZakatStudioInner() {
           ? `Hijri Lunar Year (${zakatConfig.lunarRatePercent}%)`
           : `Solar Year Equivalent (${zakatConfig.solarRatePercent}%)`
       }`,
-      `Metal Rates    : 24K Gold ${sym}${effectiveGoldPerGram.toFixed(2)}/g | Silver ${sym}${effectiveSilverPerGram.toFixed(2)}/g`,
+      `Metal Rates    : Gold ${sym}${effectiveGoldPerGram.toFixed(2)}/g | Silver ${sym}${effectiveSilverPerGram.toFixed(2)}/g`,
       "------------------------------------------------------------",
-      "1. ZAKATABLE ASSETS (HANAFI FIQH)",
-      `   • Gold Vault (${calc.totalPureGoldGrams.toFixed(2)}g pure 24K eq.) : ${formatMoney(calc.goldValue, sym)}`,
-      `   • Silver Vault (${calc.pureSilverGrams.toFixed(2)}g pure 999 eq.): ${formatMoney(calc.silverValue, sym)}`,
+      "1. ZAKATABLE ASSETS (HANAFI FIQH — GHALABAH PREDOMINANCE)",
+      `   • Gold Vault (${calc.totalHanafiGoldGrams.toFixed(2)}g Hanafi / ${calc.totalPureGoldGrams.toFixed(2)}g pure) : ${formatMoney(calc.goldValue, sym)}`,
+      `   • Silver Vault (${calc.hanafiSilverGrams.toFixed(2)}g Hanafi / ${calc.pureSilverGrams.toFixed(2)}g pure): ${formatMoney(calc.silverValue, sym)}`,
       `   • Cash, Bank & Foreign Currency         : ${formatMoney(calc.cashTotal, sym)}`,
       `   • Trade Goods & Halal Shares            : ${formatMoney(calc.businessTotal, sym)}`,
       `   • Strong Receivables & Accessible PF    : ${formatMoney(calc.receivablesTotal, sym)}`,
@@ -2182,14 +2346,14 @@ function ZakatStudioInner() {
       "3. NISAB & ZAKAT OBLIGATION",
       `   • Active Nisab Rule : ${
         calc.onlyPureGold
-          ? `Gold Nisab (${zakatConfig.goldNisabGrams}g — Pure Gold Only)`
+          ? `Gold Nisab (${zakatConfig.goldNisabGrams}g — Gold Only)`
           : `Silver Nisab (${zakatConfig.silverNisabGrams}g — Hanafi Dhamm / Anfa' lil-Fuqara)`
       }`,
       `   • Nisab Threshold   : ${formatMoney(calc.activeNisabValue, sym)}`,
       `   • Net Wealth        : ${formatMoney(calc.netZakatableWealth, sym)}`,
       `   • Status            : ${calc.isSahibNisab ? "SAHIB-UN-NISAB (Zakat Wajib)" : "Below Nisab (Exempt)"}`,
       `   • Total Zakat Due   : ${formatMoney(calc.zakatDue, sym)}`,
-      `   • Disbursed So Far  : ${formatMoney(calc.totalPaid, sym)}`,
+      `   • Tamlik Disbursed  : ${formatMoney(calc.totalPaid, sym)}`,
       `   • Remaining Balance : ${formatMoney(calc.remainingDue, sym)}`,
       "------------------------------------------------------------",
       `4. DISBURSEMENT LEDGER (${disbursements.length} entries)`,
@@ -2197,11 +2361,14 @@ function ZakatStudioInner() {
         ? ["   (No installments logged yet)"]
         : disbursements.map(
             (d, idx) =>
-              `   ${idx + 1}. [${d.date}] ${d.recipient} (${d.category}) — ${formatMoney(d.amount, sym)}${
-                d.tamlikConfirmed ? " [Tamlik Confirmed]" : ""
+              `   ${idx + 1}. [${d.date}] ${d.recipient} (${d.category}) — ${formatMoney(d.amount, d.currencySymbol || sym)} ${d.currencyCode || activeCurrency.code}${
+                d.tamlikConfirmed && d.isZakatDischarge !== false
+                  ? " [Tamlik Zakat Confirmed]"
+                  : " [Voluntary Sadaqah — Non-Zakat]"
               }`
           )),
       "============================================================",
+      "Note: Hanafi Ghalabah (Bahar-e-Shariat Part 5): alloys >50% gold (>12K) or silver count at 100% gross weight.",
       "Note: Zakat & Fitrah require unconditional Tamlik to eligible non-Hashimi poor Muslims.",
       "Sadat (Ahl al-Bayt ﷺ) are honored with unconditional Hadiya, never Zakat.",
     ];
@@ -2228,7 +2395,7 @@ function ZakatStudioInner() {
     try {
       await navigator.clipboard.writeText(report);
       setCopiedReport(true);
-      setTimeout(() => setCopiedReport(false), 2600);
+      scheduleTimeout(() => setCopiedReport(false), 2600);
       flashBanner("Copied formatted Hanafi Zakat Summary Report to clipboard.");
     } catch {
       flashBanner("Clipboard unavailable in this browser context — use Download Report instead.");
@@ -2247,6 +2414,12 @@ function ZakatStudioInner() {
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
     flashBanner("Downloaded Zakat Summary Report (.txt).");
+  };
+
+  const handlePrintReport = () => {
+    if (typeof window !== "undefined") {
+      window.print();
+    }
   };
 
   const sym = activeCurrency.symbol;
@@ -2325,7 +2498,7 @@ function ZakatStudioInner() {
             </p>
           </div>
 
-          {/* Live Benchmark Action */}
+          {/* Live FX & Sample Portfolio Controls */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
@@ -2334,8 +2507,38 @@ function ZakatStudioInner() {
               className="btn-primary px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${spotLoading ? "animate-spin" : ""}`} />
-              <span>{spotLoading ? ui.updatingRates : ui.updateRates}</span>
+              <span>{spotLoading ? ui.updatingRates : "Sync FX Rates"}</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleLoadSamplePortfolio}
+              className="px-3 py-2 sm:py-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              style={{
+                borderColor: "var(--border-hairline)",
+                backgroundColor: "var(--bg-elevated)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5" style={{ color: "var(--accent-gold)" }} />
+              <span>Load Sample Portfolio</span>
+            </button>
+
+            {calc.grossAssets > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllBalances}
+                className="px-3 py-2 sm:py-2.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                style={{
+                  borderColor: "var(--border-hairline)",
+                  backgroundColor: "var(--bg-elevated)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+            )}
 
             {activeOverride && (
               <button
@@ -2720,12 +2923,12 @@ function ZakatStudioInner() {
                       </h2>
                     </div>
                     <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                      {ui.goldDesc}
+                      {ui.goldDesc} (Hanafi <em>Ghalabah</em>, Bahar-e-Shariat Part 5: alloys &gt;50% gold — 14K to 24K — count at 100% gross weight; 10K counts proportionally.)
                     </p>
                   </div>
-                  <div className="text-right tabular-nums">
+                  <div className="text-end tabular-nums">
                     <div className="text-xs font-semibold" style={{ color: "var(--accent-gold)" }}>
-                      {calc.totalPureGoldGrams.toFixed(2)}g 24K
+                      {calc.totalHanafiGoldGrams.toFixed(2)}g Hanafi ({calc.totalPureGoldGrams.toFixed(2)}g pure)
                     </div>
                     <div className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
                       {formatMoney(calc.goldValue, sym)}
@@ -2852,7 +3055,7 @@ function ZakatStudioInner() {
                         </div>
 
                         <div className="sm:col-span-2 flex items-center justify-between sm:justify-end gap-2">
-                          <div className="text-right tabular-nums">
+                          <div className="text-end tabular-nums">
                             <div
                               className="text-[11px] font-bold"
                               style={{ color: "var(--text-primary)" }}
@@ -2860,7 +3063,7 @@ function ZakatStudioInner() {
                               {formatMoney(item.value, sym, 0)}
                             </div>
                             <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>
-                              {item.pure24KGrams.toFixed(2)}g 24K
+                              {item.hanafiZakatableGrams.toFixed(2)}g {item.isPredominant ? "gross" : "pure"}
                             </div>
                           </div>
                           <button
@@ -2907,12 +3110,12 @@ function ZakatStudioInner() {
                       </h2>
                     </div>
                     <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                      {ui.silverDesc}
+                      {ui.silverDesc} (Hanafi <em>Ghalabah</em>: both 999 and 925 sterling are &gt;50% silver, so 100% gross weight counts toward Nisab &amp; Zakat.)
                     </p>
                   </div>
-                  <div className="text-right tabular-nums">
+                  <div className="text-end tabular-nums">
                     <div className="text-xs font-semibold" style={{ color: "var(--accent-primary)" }}>
-                      {calc.pureSilverGrams.toFixed(2)}g 999
+                      {calc.hanafiSilverGrams.toFixed(2)}g Hanafi ({calc.pureSilverGrams.toFixed(2)}g pure)
                     </div>
                     <div className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>
                       {formatMoney(calc.silverValue, sym)}
@@ -3749,7 +3952,7 @@ function ZakatStudioInner() {
                   </div>
 
                   <div
-                    className="px-3.5 py-2 rounded-xl border text-right tabular-nums"
+                    className="px-3.5 py-2 rounded-xl border text-end tabular-nums"
                     style={{
                       borderColor: hawlTelemetry.isToday
                         ? "var(--accent-gold)"
@@ -3911,8 +4114,8 @@ function ZakatStudioInner() {
                     </p>
                   </div>
 
-                  {/* Export / Copy Report Buttons */}
-                  <div className="flex items-center gap-2">
+                  {/* Export / Copy / Print PDF Report Buttons */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleCopyReport}
@@ -3946,6 +4149,19 @@ function ZakatStudioInner() {
                       <Download className="w-3.5 h-3.5" />
                       <span>{ui.downloadReport}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintReport}
+                      className="px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        borderColor: "var(--border-hairline)",
+                        backgroundColor: "var(--bg-elevated)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print / PDF</span>
+                    </button>
                   </div>
                 </div>
 
@@ -3964,6 +4180,11 @@ function ZakatStudioInner() {
                         {formatMoney(calc.totalPaid, sym)}
                       </strong>{" "}
                       / {formatMoney(calc.zakatDue, sym)}
+                      {calc.voluntarySadaqahTotal > 0 && (
+                        <span className="ms-2 text-[11px]" style={{ color: "var(--text-muted)" }}>
+                          (+{formatMoney(calc.voluntarySadaqahTotal, sym)} Voluntary Sadaqah)
+                        </span>
+                      )}
                     </span>
                     <span className="font-bold" style={{ color: "var(--accent-primary)" }}>
                       {calc.remainingDue > 0
@@ -4079,27 +4300,50 @@ function ZakatStudioInner() {
                     />
                   </div>
 
-                  <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={payTamlik}
-                        onChange={(e) => setPayTamlik(e.target.checked)}
-                        className="rounded accent-purple-600"
-                      />
-                      <span style={{ color: "var(--text-secondary)" }}>
-                        Unconditional <strong>Tamlik</strong> (non-Hashimi eligible recipient)
-                        verified
-                      </span>
-                    </label>
+                  <div className="sm:col-span-12 space-y-2 pt-1">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={payTamlik}
+                          onChange={(e) => setPayTamlik(e.target.checked)}
+                          className="rounded accent-purple-600"
+                        />
+                        <span style={{ color: "var(--text-secondary)" }}>
+                          Unconditional <strong>Tamlik</strong> (non-Hashimi eligible recipient)
+                          verified
+                        </span>
+                      </label>
 
-                    <button
-                      type="submit"
-                      className="btn-primary px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Plus className="w-4 h-4" />
-                      <span>{ui.recordPayment}</span>
-                    </button>
+                      <button
+                        type="submit"
+                        className="btn-primary px-5 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>{payTamlik ? ui.recordPayment : "Log as Voluntary Sadaqah"}</span>
+                      </button>
+                    </div>
+
+                    {!payTamlik && (
+                      <div
+                        className="p-2.5 rounded-xl border text-[11px] flex items-center gap-2"
+                        style={{
+                          borderColor: "var(--accent-gold)",
+                          backgroundColor: "var(--gold-soft)",
+                          color: "var(--text-primary)",
+                        }}
+                      >
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent-gold)" }}
+                        />
+                        <span>
+                          In Hanafi Fiqh, payments without unconditional <strong>Tamlik</strong>{" "}
+                          cannot discharge Fard Zakat. This entry will be logged as voluntary
+                          Sadaqah/Lillah and will not reduce your remaining Zakat due.
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </form>
 
@@ -4118,69 +4362,78 @@ function ZakatStudioInner() {
                       your remaining Hawl balance.
                     </div>
                   ) : (
-                    disbursements.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
-                        style={{
-                          borderColor: "var(--border-hairline)",
-                          backgroundColor: "var(--bg-elevated)",
-                        }}
-                      >
-                        <div className="space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-2">
+                    disbursements.map((entry) => {
+                      const entrySym = entry.currencySymbol || sym;
+                      const entryCode = entry.currencyCode || activeCurrency.code;
+                      const isZakat = entry.tamlikConfirmed && entry.isZakatDischarge !== false;
+                      return (
+                        <div
+                          key={entry.id}
+                          className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            backgroundColor: "var(--bg-elevated)",
+                          }}
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className="text-xs font-bold"
+                                style={{ color: "var(--text-primary)" }}
+                              >
+                                {entry.recipient}
+                              </span>
+                              <span
+                                className="badge-pill"
+                                style={{
+                                  backgroundColor: "var(--accent-soft)",
+                                  color: "var(--accent-primary)",
+                                }}
+                              >
+                                {entry.category}
+                              </span>
+                              {isZakat ? (
+                                <span className="badge-pill badge-emerald">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>Tamlik Zakat</span>
+                                </span>
+                              ) : (
+                                <span className="badge-pill badge-gold">
+                                  <span>Voluntary Sadaqah</span>
+                                </span>
+                              )}
+                            </div>
+                            <div
+                              className="text-[11px] tabular-nums"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {entry.date} · {entryCode}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-3">
                             <span
-                              className="text-xs font-bold"
+                              className="text-sm font-extrabold tabular-nums"
                               style={{ color: "var(--text-primary)" }}
                             >
-                              {entry.recipient}
+                              {formatMoney(entry.amount, entrySym)}
                             </span>
-                            <span
-                              className="badge-pill"
+                            <button
+                              type="button"
+                              aria-label={`${tp(lang, "Delete")} ${entry.recipient}`}
+                              onClick={() => handleDeleteDisbursement(entry.id)}
+                              className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80"
                               style={{
-                                backgroundColor: "var(--accent-soft)",
-                                color: "var(--accent-primary)",
+                                borderColor: "var(--border-hairline)",
+                                color: "var(--accent-danger)",
                               }}
                             >
-                              {entry.category}
-                            </span>
-                            {entry.tamlikConfirmed && (
-                              <span className="badge-pill badge-emerald">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Tamlik</span>
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className="text-[11px] tabular-nums"
-                            style={{ color: "var(--text-muted)" }}
-                          >
-                            {entry.date}
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
-
-                        <div className="flex items-center gap-3">
-                          <span
-                            className="text-sm font-extrabold tabular-nums"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {formatMoney(entry.amount, sym)}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`${tp(lang, "Delete")} ${entry.recipient}`}
-                            onClick={() => handleDeleteDisbursement(entry.id)}
-                            className="p-1.5 rounded-lg border cursor-pointer hover:opacity-80"
-                            style={{
-                              borderColor: "var(--border-hairline)",
-                              color: "var(--accent-danger)",
-                            }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </section>
@@ -4198,29 +4451,108 @@ function ZakatStudioInner() {
                   </div>
                   <button
                     type="button"
+                    disabled={vaultLocked}
                     onClick={handleSaveEncryptedSnapshot}
-                    className="btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <Lock className="w-3 h-3" />
                     <span>{ui.saveSnapshot}</span>
                   </button>
                 </div>
 
-                <p
-                  className="text-xs leading-relaxed flex items-center gap-1.5"
-                  style={{ color: "var(--text-muted)" }}
+                {/* Optional PBKDF2-SHA256 + AES-256-GCM Vault Passphrase Control */}
+                <div
+                  className="p-3 rounded-xl border space-y-2 text-xs"
+                  style={{
+                    borderColor: "var(--border-hairline)",
+                    backgroundColor: "var(--bg-elevated)",
+                  }}
                 >
-                  <ShieldCheck
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: "var(--accent-primary)" }}
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="zakat-vault-passphrase"
+                      className="font-semibold inline-flex items-center gap-1.5"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <KeyRound className="w-3.5 h-3.5" style={{ color: "var(--accent-gold)" }} />
+                      <span>Vault Passphrase (Optional)</span>
+                    </label>
+                    <span
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                      style={{
+                        backgroundColor:
+                          vaultProtectedByPassphrase || vaultPassphrase.trim()
+                            ? "var(--accent-soft)"
+                            : "var(--bg-muted)",
+                        color:
+                          vaultProtectedByPassphrase || vaultPassphrase.trim()
+                            ? "var(--accent-primary)"
+                            : "var(--text-muted)",
+                      }}
+                    >
+                      {vaultProtectedByPassphrase || vaultPassphrase.trim()
+                        ? "PBKDF2 + AES-256-GCM"
+                        : "Device-Local Storage"}
+                    </span>
+                  </div>
+                  <input
+                    id="zakat-vault-passphrase"
+                    type="password"
+                    autoComplete="off"
+                    value={vaultPassphrase}
+                    onChange={(e) => {
+                      setVaultPassphrase(e.target.value);
+                      setVaultUnlockError(null);
+                    }}
+                    placeholder={
+                      vaultLocked
+                        ? "Enter passphrase to unlock vault…"
+                        : "Set a passphrase to encrypt with PBKDF2-SHA256 + AES-256-GCM"
+                    }
+                    className="w-full px-3 py-2 rounded-lg border text-xs outline-none"
+                    style={{
+                      borderColor: "var(--border-hairline)",
+                      backgroundColor: "var(--bg-surface)",
+                      color: "var(--text-primary)",
+                    }}
                   />
-                  <span>{ui.encryptedNote}</span>
-                </p>
+                  <p className="text-[11px] leading-relaxed" style={{ color: "var(--text-muted)" }}>
+                    {vaultProtectedByPassphrase || vaultPassphrase.trim()
+                      ? "Protected with PBKDF2-SHA256 (150k rounds) + AES-256-GCM. Passphrase is never stored on disk."
+                      : "Stored locally in this browser without a password. Add a passphrase above for true password-encrypted local storage."}
+                  </p>
+                </div>
 
                 {!vaultHydrated ? (
                   <div className="p-4 text-xs text-center" style={{ color: "var(--text-muted)" }}>
                     {tp(lang, "Loading…")}
                   </div>
+                ) : vaultLocked ? (
+                  <form
+                    onSubmit={handleUnlockVault}
+                    className="p-5 rounded-xl border text-center space-y-3"
+                    style={{
+                      borderColor: "var(--accent-gold)",
+                      backgroundColor: "var(--gold-soft)",
+                    }}
+                  >
+                    <Lock className="w-7 h-7 mx-auto" style={{ color: "var(--accent-gold)" }} />
+                    <div className="text-xs font-bold" style={{ color: "var(--text-primary)" }}>
+                      Passphrase-Encrypted Vault Locked
+                    </div>
+                    <p className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                      Enter your passphrase above and unlock to view or restore saved assessments.
+                    </p>
+                    {vaultUnlockError && (
+                      <p className="text-[11px] font-semibold text-rose-500">{vaultUnlockError}</p>
+                    )}
+                    <button
+                      type="submit"
+                      className="btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      Unlock Vault
+                    </button>
+                  </form>
                 ) : vaultSnapshots.length === 0 ? (
                   <div
                     className="p-5 rounded-xl border text-center space-y-2"
@@ -4531,7 +4863,7 @@ function ZakatStudioInner() {
                         key={comm.id}
                         type="button"
                         onClick={() => setFitrahCommodity(comm.id)}
-                        className="p-3.5 rounded-xl border text-left space-y-1.5 cursor-pointer transition-all"
+                        className="p-3.5 rounded-xl border text-start space-y-1.5 cursor-pointer transition-all"
                         style={{
                           borderColor: selected
                             ? "var(--accent-primary)"
@@ -4664,7 +4996,10 @@ function ZakatStudioInner() {
                 <button
                   type="button"
                   onClick={() => {
-                    awardXp(40, "Sadaqat-ul-Fitr Discharged");
+                    if (!xpClaimedSessionRef.current.has("fitrah-paid")) {
+                      xpClaimedSessionRef.current.add("fitrah-paid");
+                      awardXp(40, "Sadaqat-ul-Fitr Discharged");
+                    }
                     flashBanner(
                       `Alhamdulillah! Logged ${formatMoney(totalFamilyFitrah, sym)} Sadaqat-ul-Fitr for ${totalFamilyMembers} family member(s).`
                     );
@@ -4744,11 +5079,12 @@ function ZakatStudioInner() {
                       type="number"
                       min={1}
                       max={3600}
+                      disabled={!shaykhFaniAcknowledged}
                       value={fidyahMissedFasts}
                       onChange={(e) =>
                         setFidyahMissedFasts(Math.max(0, Number(e.target.value) || 0))
                       }
-                      className="flex-1 px-3 py-2.5 rounded-xl border font-bold tabular-nums outline-none"
+                      className="flex-1 px-3 py-2.5 rounded-xl border font-bold tabular-nums outline-none disabled:opacity-50"
                       style={{
                         borderColor: "var(--border-hairline)",
                         backgroundColor: "var(--bg-elevated)",
@@ -4759,8 +5095,9 @@ function ZakatStudioInner() {
                       <button
                         key={preset}
                         type="button"
+                        disabled={!shaykhFaniAcknowledged}
                         onClick={() => setFidyahMissedFasts(preset)}
-                        className="px-2.5 py-2.5 rounded-xl border font-semibold tabular-nums cursor-pointer"
+                        className="px-2.5 py-2.5 rounded-xl border font-semibold tabular-nums cursor-pointer disabled:opacity-50"
                         style={{
                           borderColor:
                             fidyahMissedFasts === preset
@@ -4779,28 +5116,40 @@ function ZakatStudioInner() {
                   </div>
                 </div>
 
-                <div
-                  className="p-4 rounded-xl border flex items-center justify-between"
-                  style={{
-                    borderColor: shaykhFaniAcknowledged
-                      ? "var(--accent-primary)"
-                      : "var(--border-hairline)",
-                    backgroundColor: "var(--bg-elevated)",
-                  }}
-                >
-                  <div>
-                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      {ui.fidyahHeading} ({selectedCommodity.title})
+                {shaykhFaniAcknowledged ? (
+                  <div
+                    className="p-4 rounded-xl border flex items-center justify-between"
+                    style={{
+                      borderColor: "var(--accent-primary)",
+                      backgroundColor: "var(--bg-elevated)",
+                    }}
+                  >
+                    <div>
+                      <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        {ui.fidyahHeading} ({selectedCommodity.title})
+                      </div>
+                      <div
+                        className="text-2xl font-extrabold tabular-nums"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {formatMoney(totalFidyahDue, sym)}
+                      </div>
                     </div>
-                    <div
-                      className="text-2xl font-extrabold tabular-nums"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {formatMoney(totalFidyahDue, sym)}
-                    </div>
+                    <Clock className="w-6 h-6" style={{ color: "var(--accent-primary)" }} />
                   </div>
-                  <Clock className="w-6 h-6" style={{ color: "var(--accent-primary)" }} />
-                </div>
+                ) : (
+                  <div
+                    className="p-4 rounded-xl border text-xs leading-relaxed"
+                    style={{
+                      borderColor: "var(--border-hairline)",
+                      backgroundColor: "var(--bg-elevated)",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    Confirm the <strong>Shaykh-e-Fani</strong> ruling above to unlock the Fidyah
+                    calculation. If recovery is expected, Qaza make-up fasts are Fard instead.
+                  </div>
+                )}
               </section>
 
               {/* Kaffarah Reference Card */}
@@ -5002,7 +5351,7 @@ function ZakatStudioInner() {
                 </div>
               )}
 
-              {/* Irrigation Method Toggle */}
+              {/* Irrigation Method Toggle (10%, 7.5% Mixed, 5%) */}
               <div className="space-y-2">
                 <div
                   className="text-xs font-bold flex items-center gap-1.5"
@@ -5016,7 +5365,7 @@ function ZakatStudioInner() {
                   <button
                     type="button"
                     onClick={() => setUshrIrrigation("natural_10")}
-                    className="w-full p-3.5 rounded-xl border text-left cursor-pointer transition-all"
+                    className="w-full p-3.5 rounded-xl border text-start cursor-pointer transition-all"
                     style={{
                       borderColor:
                         ushrIrrigation === "natural_10"
@@ -5042,8 +5391,35 @@ function ZakatStudioInner() {
 
                   <button
                     type="button"
+                    onClick={() => setUshrIrrigation("mixed_7_5")}
+                    className="w-full p-3.5 rounded-xl border text-start cursor-pointer transition-all"
+                    style={{
+                      borderColor:
+                        ushrIrrigation === "mixed_7_5"
+                          ? "var(--accent-primary)"
+                          : "var(--border-hairline)",
+                      backgroundColor:
+                        ushrIrrigation === "mixed_7_5"
+                          ? "var(--accent-soft)"
+                          : "var(--bg-elevated)",
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between text-xs font-bold"
+                      style={{ color: "var(--text-primary)" }}
+                    >
+                      <span>Mixed Rain &amp; Artificial Irrigation (Equal)</span>
+                      <span style={{ color: "var(--accent-secondary)" }}>7.5% (3/40)</span>
+                    </div>
+                    <p className="text-[11px] mt-0.5" style={{ color: "var(--text-muted)" }}>
+                      Watered roughly half by natural rain/rivers and half by paid pumps or tube-wells.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setUshrIrrigation("irrigated_5")}
-                    className="w-full p-3.5 rounded-xl border text-left cursor-pointer transition-all"
+                    className="w-full p-3.5 rounded-xl border text-start cursor-pointer transition-all"
                     style={{
                       borderColor:
                         ushrIrrigation === "irrigated_5"
@@ -5111,7 +5487,7 @@ function ZakatStudioInner() {
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <div className="relative flex-1">
                   <Search
-                    className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     style={{ color: "var(--text-muted)" }}
                   />
                   <input
@@ -5120,7 +5496,7 @@ function ZakatStudioInner() {
                     value={masarifSearch}
                     onChange={(e) => setMasarifSearch(e.target.value)}
                     placeholder={`${tp(lang, "Search")}…`}
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border text-xs outline-none"
+                    className="w-full ps-9 pe-3 py-2.5 rounded-xl border text-xs outline-none"
                     style={{
                       borderColor: "var(--border-hairline)",
                       backgroundColor: "var(--bg-elevated)",

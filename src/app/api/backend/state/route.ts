@@ -4,12 +4,14 @@ import {
   assertHasPermission,
   buildPublicView,
   createInitialBackendSnapshot,
-  opDemoSwitchRole,
+  createSessionForUser,
   opRestoreSnapshot,
   resolveSessionUser,
+  sanitizeSnapshotForExport,
   verifyAuditChain,
 } from "@/lib/backend-core";
 import {
+  attachSessionCookie,
   getRequestContext,
   persistServerDatabase,
   toErrorResponse,
@@ -21,7 +23,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     if (url.searchParams.get("export") === "1") {
       assertHasPermission(actor, "db:snapshot");
-      return NextResponse.json({ snapshot: db });
+      return NextResponse.json({ snapshot: sanitizeSnapshotForExport(db) });
     }
     if (url.searchParams.get("verifyAudit") === "1") {
       assertHasPermission(actor, "audit:view");
@@ -42,13 +44,19 @@ export async function PUT(req: Request) {
     if (body?.action === "reset") {
       const fresh = await createInitialBackendSnapshot();
       await appendAuditLog(fresh, verified, "DATABASE_RESET_TO_DEFAULTS", "Super Admin reset");
-      const { token } = await opDemoSwitchRole(fresh, "super_admin");
+      const adminUser =
+        fresh.users.find((u) => u.id === verified.id && u.status === "active") ||
+        fresh.users.find((u) => u.role === "super_admin" && u.status === "active");
+      const session = adminUser ? createSessionForUser(fresh, adminUser) : null;
       await persistServerDatabase(fresh);
-      const nextActor = resolveSessionUser(fresh, token);
-      return NextResponse.json({
-        token,
-        state: buildPublicView(fresh, nextActor, "server-api"),
-      });
+      const nextActor = session ? resolveSessionUser(fresh, session.token) : null;
+      return attachSessionCookie(
+        NextResponse.json({
+          token: session?.token || null,
+          state: buildPublicView(fresh, nextActor, "server-api"),
+        }),
+        session?.token || null
+      );
     }
     if (body?.action === "restore") {
       const restored = await opRestoreSnapshot(verified, body.snapshot);

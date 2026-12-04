@@ -15,8 +15,8 @@ export const HIJRI_MONTHS = [
   "Safar",
   "Rabi' al-Awwal",
   "Rabi' al-Thani",
-  "Jumada al-Awwal",
-  "Jumada al-Thani",
+  "Jumada al-Ula",
+  "Jumada al-Akhirah",
   "Rajab",
   "Sha'ban",
   "Ramadan",
@@ -24,6 +24,10 @@ export const HIJRI_MONTHS = [
   "Dhu al-Qi'dah",
   "Dhu al-Hijjah",
 ];
+
+/** Standard tabular lunar month lengths (odd months 30, even months 29; 354-day base year). */
+const HIJRI_MONTH_LENGTHS = [30, 29, 30, 29, 30, 29, 30, 29, 30, 29, 30, 29];
+const HIJRI_YEAR_DAYS = 354;
 
 export interface IslamicEvent {
   month: number;
@@ -49,35 +53,87 @@ export const SACRED_EVENTS: IslamicEvent[] = [
   { month: 11, day: 16, title: "Urs Khwaja Banda Nawaz", subtitle: "15–17 Dhu al-Qi'dah — Gulbarga Sharif", auliyaId: "banda-nawaz", type: "urs" },
 ];
 
-export function getHijriDate(date: Date, hilalOffset: number = 0): HijriDateInfo {
-  const adjusted = new Date(date.getTime() + hilalOffset * 86400000);
+/** Extract Gregorian (year, month, day, weekday) in `tz` safely (falls back to UTC/local). */
+function getZonedGregorianCalendar(
+  date: Date,
+  tz?: string
+): { year: number; month: number; day: number; weekday: string; isFriday: boolean } {
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  try {
+    const opts: Intl.DateTimeFormatOptions = {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      weekday: "long",
+      ...(tz ? { timeZone: tz } : {}),
+    };
+    const parts = new Intl.DateTimeFormat("en-US", opts).formatToParts(safeDate);
+    const year = parseInt(parts.find((p) => p.type === "year")?.value || "2026", 10);
+    const month = parseInt(parts.find((p) => p.type === "month")?.value || "1", 10);
+    const day = parseInt(parts.find((p) => p.type === "day")?.value || "1", 10);
+    const weekday = parts.find((p) => p.type === "weekday")?.value || "Friday";
+    return { year, month, day, weekday, isFriday: weekday === "Friday" };
+  } catch {
+    const weekday = safeDate.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+    return {
+      year: safeDate.getUTCFullYear(),
+      month: safeDate.getUTCMonth() + 1,
+      day: safeDate.getUTCDate(),
+      weekday,
+      isFriday: weekday === "Friday",
+    };
+  }
+}
+
+/**
+ * Convert a Gregorian instant into Hijri date using city-local calendar date,
+ * optional `hilalOffset` (-2..+2 days), and `afterMaghrib` (+1 Islamic night rollover).
+ * Uses UTC noon calendar arithmetic so 23h/25h DST transitions never drop or duplicate days.
+ */
+export function getHijriDate(
+  date: Date,
+  hilalOffset: number = 0,
+  tz?: string,
+  afterMaghrib: boolean = false
+): HijriDateInfo {
+  const cal = getZonedGregorianCalendar(date, tz);
+  const clampedOffset = Number.isFinite(hilalOffset) ? Math.trunc(hilalOffset) : 0;
+  const totalDayOffset = clampedOffset + (afterMaghrib ? 1 : 0);
+  // UTC noon on the city's civil date plus exact calendar-day offset — completely immune to DST
+  const civilNoonUtc = new Date(Date.UTC(cal.year, cal.month - 1, cal.day + totalDayOffset, 12, 0, 0));
+
   try {
     const fmt = new Intl.DateTimeFormat("en-TN-u-ca-islamic-umalqura", {
       day: "numeric",
       month: "numeric",
       year: "numeric",
+      timeZone: "UTC",
     });
-    const parts = fmt.formatToParts(adjusted);
-    const day = parseInt(parts.find((p) => p.type === "day")?.value || "1", 10);
-    const month = parseInt(parts.find((p) => p.type === "month")?.value || "1", 10);
-    const year = parseInt(parts.find((p) => p.type === "year")?.value || "1448", 10);
-    const monthName = HIJRI_MONTHS[(month - 1 + 12) % 12] || "Muharram";
-    const weekday = date.toLocaleDateString("en-US", { weekday: "long" });
+    const parts = fmt.formatToParts(civilNoonUtc);
+    const day = parseInt(parts.find((p) => p.type === "day")?.value || "0", 10);
+    const month = parseInt(parts.find((p) => p.type === "month")?.value || "0", 10);
+    const year = parseInt(parts.find((p) => p.type === "year")?.value || "0", 10);
 
+    // Guard against runtimes lacking ICU islamic-umalqura data (which silently fall back to Gregorian year ~2026)
+    if (!Number.isFinite(year) || year < 1300 || year > 1600 || month < 1 || month > 12 || day < 1 || day > 30) {
+      throw new Error("ICU islamic-umalqura unavailable");
+    }
+
+    const monthName = HIJRI_MONTHS[(month - 1 + 12) % 12] || "Muharram";
     return {
       day,
       month,
       monthName,
       year,
       formatted: `${day} ${monthName} ${year} AH`,
-      weekday,
-      isFriday: date.getDay() === 5,
+      weekday: cal.weekday,
+      isFriday: cal.isFriday,
       isAyyamAlBeed: day === 13 || day === 14 || day === 15,
       isGyarhviSharif: day === 11,
     };
   } catch {
-    // Offline tabular fallback
-    const jd = Math.floor(adjusted.getTime() / 86400000) + 2440588;
+    // Offline tabular Islamic calendar fallback (Kuwaiti algorithm) using exact UTC civil noon
+    const jd = Math.floor(civilNoonUtc.getTime() / 86400000) + 2440588;
     const l = jd - 1948440 + 10632;
     const n = Math.floor((l - 1) / 10631);
     const l2 = l - 10631 * n + 354;
@@ -92,19 +148,46 @@ export function getHijriDate(date: Date, hilalOffset: number = 0): HijriDateInfo
     const month = Math.floor((24 * l3) / 709);
     const day = l3 - Math.floor((709 * month) / 24);
     const year = 30 * n + j - 30;
-    const monthName = HIJRI_MONTHS[(month - 1 + 12) % 12];
+    const monthName = HIJRI_MONTHS[(month - 1 + 12) % 12] || "Muharram";
     return {
       day,
       month,
       monthName,
       year,
       formatted: `${day} ${monthName} ${year} AH`,
-      weekday: date.toLocaleDateString("en-US", { weekday: "long" }),
-      isFriday: date.getDay() === 5,
+      weekday: cal.weekday,
+      isFriday: cal.isFriday,
       isAyyamAlBeed: day === 13 || day === 14 || day === 15,
       isGyarhviSharif: day === 11,
     };
   }
+}
+
+/**
+ * Day-of-Hijri-year index (0..353) using true alternating 30/29-day lunar month lengths
+ * so month 10 day 30 never collides with month 11 day 1 and month 12 day 30 never wraps to 0.
+ */
+function hijriDayOfYear(month: number, day: number): number {
+  const m = Math.max(1, Math.min(12, Math.trunc(month)));
+  const maxDay = HIJRI_MONTH_LENGTHS[m - 1] ?? 29;
+  const d = Math.max(1, Math.min(maxDay, Math.trunc(day)));
+  let total = 0;
+  for (let i = 0; i < m - 1; i++) {
+    total += HIJRI_MONTH_LENGTHS[i];
+  }
+  return total + (d - 1);
+}
+
+/** Accurate lunar days remaining (0..353) from `(currMonth, currDay)` until `(targetMonth, targetDay)`. */
+export function hijriDaysUntil(
+  currMonth: number,
+  currDay: number,
+  targetMonth: number,
+  targetDay: number
+): number {
+  const currIdx = hijriDayOfYear(currMonth, currDay);
+  const targetIdx = hijriDayOfYear(targetMonth, targetDay);
+  return (targetIdx - currIdx + HIJRI_YEAR_DAYS) % HIJRI_YEAR_DAYS;
 }
 
 export function getEventsForHijri(
@@ -121,13 +204,11 @@ export function getUpcomingEvents(
   events: IslamicEvent[] = SACRED_EVENTS,
   limit = 4
 ): IslamicEvent[] {
-  const idx = (m: number, d: number) => (m - 1) * 30 + d;
-  const current = idx(month, day);
   return events
     .slice()
     .sort((a, b) => {
-      const da = (idx(a.month, a.day) - current + 360) % 360;
-      const db = (idx(b.month, b.day) - current + 360) % 360;
+      const da = hijriDaysUntil(month, day, a.month, a.day);
+      const db = hijriDaysUntil(month, day, b.month, b.day);
       return da - db;
     })
     .slice(0, limit);

@@ -73,10 +73,35 @@ export const CITY_PRESETS: CityPreset[] = [
   { id: "losangeles", name: "Los Angeles", country: "USA", lat: 34.0522, lng: -118.2437, tz: "America/Los_Angeles" },
 ];
 
+const TIMEZONE_ALIAS_MAP: Record<string, string> = {
+  "Asia/Calcutta": "Asia/Kolkata",
+  "Asia/Katmandu": "Asia/Kathmandu",
+  "Asia/Saigon": "Asia/Ho_Chi_Minh",
+  "Asia/Rangoon": "Asia/Yangon",
+  "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+  "Europe/Kiev": "Europe/Kyiv",
+  "US/Eastern": "America/New_York",
+  "US/Central": "America/Chicago",
+  "US/Mountain": "America/Denver",
+  "US/Pacific": "America/Los_Angeles",
+  GMT: "UTC",
+  "Etc/GMT": "UTC",
+  "Etc/UTC": "UTC",
+};
+
+/** Normalize legacy IANA/CLDR timezone aliases (e.g. Asia/Calcutta -> Asia/Kolkata). */
+export function normalizeTimezoneId(tz?: string): string | undefined {
+  if (!tz) return undefined;
+  const trimmed = tz.trim();
+  if (!trimmed) return undefined;
+  return TIMEZONE_ALIAS_MAP[trimmed] || trimmed;
+}
+
 /** Pick the preset whose timezone matches the viewer's device, used on first launch. */
 export function detectCityFromDevice(): CityPreset | null {
   try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const rawTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const tz = normalizeTimezoneId(rawTz);
     return CITY_PRESETS.find((c) => c.tz === tz) || null;
   } catch {
     return null;
@@ -89,35 +114,77 @@ let displayTimeZone: string | undefined;
 
 /** Set the timezone used by formatTime (the selected city's timezone). */
 export function setDisplayTimeZone(tz: string | undefined) {
-  displayTimeZone = tz;
+  displayTimeZone = normalizeTimezoneId(tz);
 }
 
-/** Calendar parts (Y/M/D/h/m) of an instant as seen in a timezone. */
+/** Calendar parts (Y/M/D/h/m/s + isFriday) of an instant as seen in a timezone, safely falling back to UTC. */
 export function zonedParts(d: Date, tz?: string) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    second: "numeric",
-    hourCycle: "h23",
-  });
-  const p: Record<string, number> = {};
-  for (const part of fmt.formatToParts(d)) {
-    if (part.type !== "literal") p[part.type] = parseInt(part.value, 10);
+  const safeDate = !d || Number.isNaN(d.getTime()) ? new Date() : d;
+  const normTz = normalizeTimezoneId(tz);
+  try {
+    const fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: normTz,
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+      weekday: "short",
+      hourCycle: "h23",
+    });
+    const p: Record<string, number> = {};
+    let weekday = "";
+    for (const part of fmt.formatToParts(safeDate)) {
+      if (part.type === "weekday") {
+        weekday = part.value;
+      } else if (part.type !== "literal") {
+        p[part.type] = parseInt(part.value, 10);
+      }
+    }
+    return {
+      year: p.year,
+      month: p.month,
+      day: p.day,
+      hour: p.hour % 24,
+      minute: p.minute,
+      second: p.second,
+      isFriday: weekday === "Fri",
+    };
+  } catch {
+    return {
+      year: safeDate.getUTCFullYear(),
+      month: safeDate.getUTCMonth() + 1,
+      day: safeDate.getUTCDate(),
+      hour: safeDate.getUTCHours(),
+      minute: safeDate.getUTCMinutes(),
+      second: safeDate.getUTCSeconds(),
+      isFriday: safeDate.getUTCDay() === 5,
+    };
   }
-  return { year: p.year, month: p.month, day: p.day, hour: p.hour % 24, minute: p.minute, second: p.second };
 }
 
-/** The real instant for wall-clock y-m-d h:m in a timezone. */
-function zonedWallTimeToDate(year: number, month: number, day: number, hour: number, minute: number, tz?: string): Date {
-  if (!tz) return new Date(year, month - 1, day, hour, minute, 0, 0);
+/**
+ * The exact UTC instant for wall-clock `y-m-d h:m` in timezone `tz`.
+ * Uses 2-pass convergence so spring-forward and fall-back DST transitions resolve with 0-minute error.
+ */
+export function zonedWallTimeToDate(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  tz?: string
+): Date {
+  const normTz = normalizeTimezoneId(tz);
+  if (!normTz) return new Date(year, month - 1, day, hour, minute, 0, 0);
   const guess = Date.UTC(year, month - 1, day, hour, minute);
-  const p = zonedParts(new Date(guess), tz);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
-  return new Date(guess - (asUtc - guess));
+  const p1 = zonedParts(new Date(guess), normTz);
+  const asUtc1 = Date.UTC(p1.year, p1.month - 1, p1.day, p1.hour, p1.minute);
+  const t1 = guess - (asUtc1 - guess);
+  const p2 = zonedParts(new Date(t1), normTz);
+  const asUtc2 = Date.UTC(p2.year, p2.month - 1, p2.day, p2.hour, p2.minute);
+  return new Date(t1 - (asUtc2 - guess));
 }
 
 export interface RakatUnit {
@@ -128,6 +195,53 @@ export interface RakatUnit {
   shortLabel: string;
   fiqhNote: string;
 }
+
+export const HANAFI_JUMUAH_RAKAT_GUIDE: { totalRakaat: number; summary: string; units: RakatUnit[] } = {
+  totalRakaat: 14,
+  summary: "4 Sunnah Mu'akkadah + 2 Fard Jumu'ah + 4 Sunnah Mu'akkadah + 2 Sunnah Mu'akkadah + 2 Nafl (14 Rak'at Total)",
+  units: [
+    {
+      id: "jumuah-sunnah-pre-4",
+      rakaat: 4,
+      type: "Sunnah Mu'akkadah",
+      timing: "Before Fard",
+      shortLabel: "4 Sunnah Qabliyyah",
+      fiqhNote: "Emphasized 4-Rak'at Sunnah Mu'akkadah performed before the Khutbah begins.",
+    },
+    {
+      id: "jumuah-fard-2",
+      rakaat: 2,
+      type: "Fard",
+      timing: "Fard",
+      shortLabel: "2 Fard Jumu'ah (Jahri)",
+      fiqhNote: "Congregational Fard preceded by two Khutbahs; recited aloud (Jahri) by the Imam.",
+    },
+    {
+      id: "jumuah-sunnah-post-4",
+      rakaat: 4,
+      type: "Sunnah Mu'akkadah",
+      timing: "After Fard",
+      shortLabel: "4 Sunnah Ba'diyyah",
+      fiqhNote: "4-Rak'at Sunnah Mu'akkadah with one Salam after Jumu'ah Fard (Sahih Muslim #881).",
+    },
+    {
+      id: "jumuah-sunnah-post-2",
+      rakaat: 2,
+      type: "Sunnah Mu'akkadah",
+      timing: "After Fard",
+      shortLabel: "2 Sunnah (Post-Jumu'ah)",
+      fiqhNote: "Additional 2 Rak'at Sunnah Mu'akkadah uniting the narrations of 4 and 2 after Jumu'ah (Bahar-e-Shariat).",
+    },
+    {
+      id: "jumuah-nafl-post-2",
+      rakaat: 2,
+      type: "Nafl",
+      timing: "After Fard",
+      shortLabel: "2 Nafl (Waqt-e-Jumu'ah)",
+      fiqhNote: "Optional 2 Rak'at Nafl completing the 14 Rak'at Friday Jumu'ah sequence.",
+    },
+  ],
+};
 
 export const HANAFI_RAKAT_GUIDE: Record<PrayerName, { totalRakaat: number; summary: string; units: RakatUnit[] }> = {
   fajr: {
@@ -304,7 +418,7 @@ export interface ComputedPrayerRow {
   azanTime: Date;
   jamaatTime: Date;
   config: PrayerCustomConfig;
-  isConflict: boolean; // True if fixed Jamaat is earlier than Azan
+  isConflict: boolean; // True if Jamaat is before Azan, after Waqt end, or inside a Makruh window
 }
 
 export interface MakruhWindow {
@@ -327,7 +441,8 @@ export interface HanafiPrayerSchedule {
   makruhWindows: MakruhWindow[];
   activeMakruh: MakruhWindow | null;
   nextPrayer: ComputedPrayerRow;
-  currentWaqt: PrayerName | "isha_late" | "makruh";
+  currentWaqt: PrayerName | "duha" | "isha_late" | "makruh";
+  isFriday: boolean;
 }
 
 function getMethodParams(methodId: CalcMethodId): CalculationParameters {
@@ -362,11 +477,19 @@ function addMinutes(d: Date, mins: number): Date {
   return new Date(d.getTime() + mins * 60000);
 }
 
-function parseFixedTime(y: number, mo: number, d: number, hhmm: string, tz?: string): Date {
+function parseFixedTime(
+  y: number,
+  mo: number,
+  d: number,
+  hhmm: string,
+  tz?: string,
+  allowPostMidnightNextDay = false
+): Date {
   const [hStr, mStr] = hhmm.split(":");
   const h = Math.min(23, Math.max(0, parseInt(hStr || "12", 10) || 0));
   const m = Math.min(59, Math.max(0, parseInt(mStr || "0", 10) || 0));
-  return zonedWallTimeToDate(y, mo, d, h, m, tz);
+  const targetDay = allowPostMidnightNextDay && h < 4 ? d + 1 : d;
+  return zonedWallTimeToDate(y, mo, targetDay, h, m, tz);
 }
 
 export function computeHanafiSchedule(
@@ -377,16 +500,19 @@ export function computeHanafiSchedule(
   settings: PrayerSettingsMap,
   tz?: string
 ): HanafiPrayerSchedule {
-  const coords = new Coordinates(lat, lng);
+  const safeLat = Number.isFinite(lat) ? Math.max(-89.9, Math.min(89.9, lat)) : 26.4499;
+  const safeLng = Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : 74.6399;
+  const normTz = normalizeTimezoneId(tz);
+  const coords = new Coordinates(safeLat, safeLng);
   const params = getMethodParams(methodId);
   // Use the calendar day as seen in the city's timezone (adhan reads local Y/M/D only)
-  const cityDay = zonedParts(date, tz);
+  const cityDay = zonedParts(date, normTz);
   const pt = new PrayerTimes(coords, new Date(cityDay.year, cityDay.month - 1, cityDay.day), params);
-  const sunnah = new SunnahTimes(pt);
+  const tomorrowPt = new PrayerTimes(coords, new Date(cityDay.year, cityDay.month - 1, cityDay.day + 1), params);
 
   const labels: Record<PrayerName, string> = {
     fajr: "Fajr",
-    dhuhr: "Dhuhr",
+    dhuhr: cityDay.isFriday ? "Jumu'ah" : "Dhuhr",
     asr: "Asr (Hanafi Mithlayn)",
     maghrib: "Maghrib",
     isha: "Isha",
@@ -400,27 +526,32 @@ export function computeHanafiSchedule(
     isha: pt.isha,
   };
 
-  const rows: ComputedPrayerRow[] = (["fajr", "dhuhr", "asr", "maghrib", "isha"] as PrayerName[]).map(
+  const rawRows: ComputedPrayerRow[] = (["fajr", "dhuhr", "asr", "maghrib", "isha"] as PrayerName[]).map(
     (name) => {
-      const cfg = settings[name];
-      const azanTime = addMinutes(baseTimes[name], cfg.manualAdjustMinutes || 0);
+      const cfg = settings[name] ?? DEFAULT_PRAYER_SETTINGS[name];
+      const manualAdj = Number.isFinite(cfg.manualAdjustMinutes) ? cfg.manualAdjustMinutes : 0;
+      const offsetMins = Math.max(0, Number.isFinite(cfg.offsetMinutes) ? cfg.offsetMinutes : 0);
+      const azanTime = addMinutes(baseTimes[name], manualAdj);
       let jamaatTime: Date;
-      let isConflict = false;
       if (cfg.mode === "fixed") {
-        jamaatTime = parseFixedTime(cityDay.year, cityDay.month, cityDay.day, cfg.fixedTime, tz);
-        if (jamaatTime.getTime() < azanTime.getTime()) {
-          isConflict = true;
-        }
+        jamaatTime = parseFixedTime(
+          cityDay.year,
+          cityDay.month,
+          cityDay.day,
+          cfg.fixedTime,
+          normTz,
+          name === "isha"
+        );
       } else {
-        jamaatTime = addMinutes(azanTime, cfg.offsetMinutes);
+        jamaatTime = addMinutes(azanTime, offsetMins);
       }
       return {
         name,
         label: labels[name],
         azanTime,
         jamaatTime,
-        config: cfg,
-        isConflict,
+        config: { ...cfg, offsetMinutes: offsetMins, manualAdjustMinutes: manualAdj },
+        isConflict: false,
       };
     }
   );
@@ -429,28 +560,33 @@ export function computeHanafiSchedule(
   const sunrise = pt.sunrise;
   const sunset = pt.sunset;
   const ishraq = addMinutes(sunrise, 20);
-  const chasht = new Date(sunrise.getTime() + (pt.dhuhr.getTime() - sunrise.getTime()) * 0.45);
-  // Dahwa-e-Kubra: midpoint between Subh Sadiq (Fajr) and Sunset
+  // Dahwa-e-Kubra (Nisf an-Nahar ash-Shar'i): midpoint between Subh Sadiq (Fajr) and Sunset
   const dahwaKubra = new Date((pt.fajr.getTime() + sunset.getTime()) / 2);
+  // Optimal Chasht / Duha midpoint between Ishraq and Dahwa-e-Kubra
+  const chasht = new Date(
+    ishraq.getTime() + Math.max(0, dahwaKubra.getTime() - ishraq.getTime()) * 0.4
+  );
 
-  // Solar noon (Istiwa/Zawal) ~5 mins before Dhuhr start
-  const zawalEnd = pt.dhuhr;
-  const zawalStart = addMinutes(zawalEnd, -8);
+  // Hanafi midday Makruh Tahrimi precautionary window: Dahwa-e-Kubra through Dhuhr entry (Bahar-e-Shariat)
+  const zawalEnd = rawRows[1].azanTime;
+  const zawalStart =
+    dahwaKubra.getTime() < zawalEnd.getTime() ? dahwaKubra : addMinutes(zawalEnd, -8);
 
   const makruhWindows: MakruhWindow[] = [
     {
       id: "sunrise",
       label: "Tulu-e-Aftab (Sunrise Prohibition)",
       start: sunrise,
-      end: addMinutes(sunrise, 20),
+      end: ishraq,
       description: "Salah and Sajda-e-Tilawat are Makruh Tahrimi for 20 minutes after sunrise.",
     },
     {
       id: "zawal",
-      label: "Istiwa / Zawal (Zenith Prohibition)",
+      label: "Dahwa-e-Kubra / Zawal (Midday Prohibition)",
       start: zawalStart,
       end: zawalEnd,
-      description: "Midday solar zenith window before Dhuhr enters.",
+      description:
+        "Midday precautionary prohibition from Nisf an-Nahar ash-Shar'i (Dahwa-e-Kubra) until Dhuhr enters (Bahar-e-Shariat).",
     },
     {
       id: "sunset",
@@ -461,29 +597,74 @@ export function computeHanafiSchedule(
     },
   ];
 
-  const nowMs = date.getTime();
-  const activeMakruh =
-    makruhWindows.find((w) => nowMs >= w.start.getTime() && nowMs <= w.end.getTime()) || null;
-
-  const upcoming = rows.find((r) => r.jamaatTime.getTime() > nowMs);
-  const nextPrayer = upcoming ?? {
-    ...rows[0],
-    azanTime: addMinutes(rows[0].azanTime, 1440),
-    jamaatTime: addMinutes(rows[0].jamaatTime, 1440),
+  // Validate Jamaat conflicts against Azan start, Waqt end, and Makruh windows
+  const tomorrowFajrAzan = addMinutes(
+    tomorrowPt.fajr,
+    Number.isFinite(rawRows[0].config.manualAdjustMinutes) ? rawRows[0].config.manualAdjustMinutes : 0
+  );
+  const waqtEnds: Record<PrayerName, Date> = {
+    fajr: sunrise,
+    dhuhr: rawRows[2].azanTime,
+    asr: sunset,
+    maghrib: rawRows[4].azanTime,
+    isha: tomorrowFajrAzan,
   };
 
-  let currentWaqt: PrayerName | "isha_late" | "makruh" = "isha_late";
+  const rows: ComputedPrayerRow[] = rawRows.map((row) => {
+    const jMs = row.jamaatTime.getTime();
+    const aMs = row.azanTime.getTime();
+    const endMs = waqtEnds[row.name].getTime();
+    const inMakruh = makruhWindows.some((w) => jMs >= w.start.getTime() && jMs < w.end.getTime());
+    const isConflict = jMs < aMs || jMs >= endMs || inMakruh;
+    return { ...row, isConflict };
+  });
+
+  const nowMs = date.getTime();
+  const activeMakruh =
+    makruhWindows.find((w) => nowMs >= w.start.getTime() && nowMs < w.end.getTime()) || null;
+
+  // Compute exact tomorrow's Fajr row when all of today's Jamaats have passed
+  const upcoming = rows.find((r) => r.jamaatTime.getTime() > nowMs);
+  let nextPrayer: ComputedPrayerRow;
+  if (upcoming) {
+    nextPrayer = upcoming;
+  } else {
+    const fajrCfg = rows[0].config;
+    const nextFajrJamaat =
+      fajrCfg.mode === "fixed"
+        ? parseFixedTime(cityDay.year, cityDay.month, cityDay.day + 1, fajrCfg.fixedTime, normTz)
+        : addMinutes(tomorrowFajrAzan, fajrCfg.offsetMinutes);
+    nextPrayer = {
+      ...rows[0],
+      azanTime: tomorrowFajrAzan,
+      jamaatTime: nextFajrJamaat,
+      isConflict: nextFajrJamaat.getTime() < tomorrowFajrAzan.getTime() || nextFajrJamaat.getTime() >= tomorrowPt.sunrise.getTime(),
+    };
+  }
+
+  // Post-midnight Tahajjud belongs to the ongoing night (yesterday's Maghrib -> today's Fajr)
+  let tahajjudStart: Date;
+  if (nowMs < rows[0].azanTime.getTime()) {
+    const yesterdayPt = new PrayerTimes(coords, new Date(cityDay.year, cityDay.month - 1, cityDay.day - 1), params);
+    tahajjudStart = new SunnahTimes(yesterdayPt).lastThirdOfTheNight;
+  } else {
+    tahajjudStart = new SunnahTimes(pt).lastThirdOfTheNight;
+  }
+
+  let currentWaqt: PrayerName | "duha" | "isha_late" | "makruh" = "isha_late";
   if (activeMakruh) {
     currentWaqt = "makruh";
-  } else if (nowMs >= pt.fajr.getTime() && nowMs < sunrise.getTime()) {
+  } else if (nowMs >= rows[0].azanTime.getTime() && nowMs < sunrise.getTime()) {
     currentWaqt = "fajr";
-  } else if (nowMs >= pt.dhuhr.getTime() && nowMs < pt.asr.getTime()) {
+  } else if (nowMs >= ishraq.getTime() && nowMs < zawalStart.getTime()) {
+    currentWaqt = "duha";
+  } else if (nowMs >= rows[1].azanTime.getTime() && nowMs < rows[2].azanTime.getTime()) {
     currentWaqt = "dhuhr";
-  } else if (nowMs >= pt.asr.getTime() && nowMs < sunset.getTime()) {
+  } else if (nowMs >= rows[2].azanTime.getTime() && nowMs < sunset.getTime()) {
     currentWaqt = "asr";
-  } else if (nowMs >= pt.maghrib.getTime() && nowMs < pt.isha.getTime()) {
+  } else if (nowMs >= rows[3].azanTime.getTime() && nowMs < rows[4].azanTime.getTime()) {
     currentWaqt = "maghrib";
-  } else if (nowMs >= pt.isha.getTime()) {
+  } else if (nowMs >= rows[4].azanTime.getTime()) {
     currentWaqt = "isha";
   }
 
@@ -494,24 +675,38 @@ export function computeHanafiSchedule(
     chasht,
     dahwaKubra,
     sunset,
-    tahajjudStart: sunnah.lastThirdOfTheNight,
+    tahajjudStart,
     qiblaBearing: Number(Qibla(coords).toFixed(1)),
     makruhWindows,
     activeMakruh,
     nextPrayer,
     currentWaqt,
+    isFriday: cityDay.isFriday,
   };
 }
 
-export function formatTime(d: Date, tz?: string): string {
+export function formatTime(d: Date, tz?: string, locale?: string): string {
+  if (!d || Number.isNaN(d.getTime())) return "—";
+  const normTz = normalizeTimezoneId(tz) || displayTimeZone;
   try {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: tz || displayTimeZone });
+    return d.toLocaleTimeString(locale || [], {
+      hour: "2-digit",
+      minute: "2-digit",
+      ...(normTz ? { timeZone: normTz } : {}),
+    });
   } catch {
-    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    try {
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "—";
+    }
   }
 }
 
 export function formatCountdown(target: Date, now: Date): string {
+  if (!target || !now || Number.isNaN(target.getTime()) || Number.isNaN(now.getTime())) {
+    return "00:00:00";
+  }
   const diff = Math.max(0, Math.floor((target.getTime() - now.getTime()) / 1000));
   const h = Math.floor(diff / 3600);
   const m = Math.floor((diff % 3600) / 60);

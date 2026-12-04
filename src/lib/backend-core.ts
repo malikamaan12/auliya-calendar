@@ -1,4 +1,5 @@
 import { AULIYA_DATA } from "@/data/auliya";
+import { sanitizeAssetUrl } from "./assets";
 import { HIJRI_MONTHS } from "./hijri";
 import {
   AuditChainReport,
@@ -26,12 +27,19 @@ import {
 import {
   AdminUpdateUserSchema,
   AuliyaUpsertSchema,
+  BarsiGiftSchema,
+  BarsiParaSchema,
   BarsiUpsertSchema,
+  GamificationConfigSchema,
   LoginSchema,
+  ModulesSaveSchema,
+  PlatformSettingsPatchSchema,
   RegisterSchema,
   ReviewSubmissionSchema,
   SnapshotRestoreSchema,
+  UpdateProfileSchema,
   UrsUpsertSchema,
+  ZakatConfigSchema,
 } from "./backend-validation";
 
 export class BackendError extends Error {
@@ -41,6 +49,26 @@ export class BackendError extends Error {
     this.name = "BackendError";
     this.status = status;
   }
+}
+
+/**
+ * Demo one-click role switching is strictly opt-in for local development only.
+ * Never enabled in production builds.
+ */
+export function isDemoAuthEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== "production" &&
+    process.env.NEXT_PUBLIC_ENABLE_DEMO_AUTH === "true"
+  );
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 export async function sha256Hex(input: string): Promise<string> {
@@ -67,7 +95,7 @@ export async function sha256Hex(input: string): Promise<string> {
 
 export function randomToken(prefix = "tok"): string {
   if (typeof globalThis.crypto !== "undefined" && globalThis.crypto.getRandomValues) {
-    const bytes = new Uint8Array(18);
+    const bytes = new Uint8Array(24);
     globalThis.crypto.getRandomValues(bytes);
     return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
   }
@@ -115,10 +143,10 @@ export async function verifyPasswordWithSalt(
 ): Promise<boolean> {
   if (storedHash.startsWith("pbkdf2$")) {
     const candidate = await hashPasswordWithSalt(password, salt);
-    return candidate === storedHash;
+    return constantTimeEqual(candidate, storedHash);
   }
   const legacy = await sha256Hex(`auliya-sanctuary-v1:${salt}:${password}`);
-  return legacy === storedHash;
+  return constantTimeEqual(legacy, storedHash);
 }
 
 export function stripSecretFields(u: UserAccount): PublicUserAccount {
@@ -322,7 +350,7 @@ const DEFAULT_RANKS: SpiritualRankConfig[] = [
   { level: 2, title: "Salik", arabicTitle: "سالك الطريق", minXp: 150, badgeHex: "#38BDF8", perk: "Wayfarer of Devotion" },
   { level: 3, title: "Zakir", arabicTitle: "ذاكر الله", minXp: 400, badgeHex: "#34D399", perk: "Heart Alive in Dhikr" },
   { level: 4, title: "Muhibb-e-Sunnat", arabicTitle: "محب السنة", minXp: 750, badgeHex: "#A855F7", perk: "Reviver of Prophetic Sunnah" },
-  { level: 5, title: "Khadim-ul-Masjid", arabicTitle: "خادم المسجد", minXp: 1250, badgeHex: "#F59E0B", perk: "Guardian of the FiveJamaats" },
+  { level: 5, title: "Khadim-ul-Masjid", arabicTitle: "خادم المسجد", minXp: 1250, badgeHex: "#F59E0B", perk: "Guardian of the Five Jamaats" },
   { level: 6, title: "Hafiz-ul-Awrad", arabicTitle: "حافظ الأوراد", minXp: 2000, badgeHex: "#EC4899", perk: "Keeper of Litanies & Durood" },
   { level: 7, title: "Sahib-ul-Khayr", arabicTitle: "صاحب الخير", minXp: 3000, badgeHex: "#10B981", perk: "Pillar of Zakat & Charity" },
   { level: 8, title: "Ashiq-e-Auliya", arabicTitle: "عاشق الأولياء", minXp: 4500, badgeHex: "#6366F1", perk: "Companion of the Friends of Allah" },
@@ -440,7 +468,7 @@ const DEFAULT_URS_EVENTS: Omit<UrsEventRecord, "createdByUserId" | "createdByNam
     subtitle: "20 Safar — Author of Kashf al-Mahjub (Lahore Sharif)",
     city: "Lahore",
     country: "Pakistan",
-    silsila: "Qadri",
+    silsila: "Junaydi",
     auliyaId: "data-ganj-bakhsh",
     type: "urs",
     recommendedWird: "Study a chapter of Kashf al-Mahjub & recite Khatm-e-Khwajgan",
@@ -677,15 +705,147 @@ const DEFAULT_SETTINGS: PlatformSettings = {
   updatedAt: "2026-11-16T00:00:00.000Z",
 };
 
+export function getDefaultSeedCollections(): {
+  auliyaRecords: ManagedAuliyaRecord[];
+  ursEvents: UrsEventRecord[];
+  barsiRecords: BarsiRecord[];
+  modules: ModuleConfigRecord[];
+  zakatConfig: ZakatBackendConfig;
+  gamificationConfig: GamificationConfig;
+  platformSettings: PlatformSettings;
+} {
+  const nowIso = "2026-11-16T00:00:00.000Z";
+
+  const auliyaRecords: ManagedAuliyaRecord[] = AULIYA_DATA.map((a, idx) => ({
+    ...a,
+    createdByUserId: "usr_scholar_editor",
+    createdByName: "Maulana Tariq Qadri",
+    verifiedByName: "Mufti Salman Razavi",
+    updatedAt: nowIso,
+    featured: idx < 4,
+  }));
+
+  const ursEvents: UrsEventRecord[] = DEFAULT_URS_EVENTS.map((ev) => ({
+    ...ev,
+    createdByUserId: "usr_scholar_editor",
+    createdByName: "Maulana Tariq Qadri",
+    updatedAt: nowIso,
+  }));
+
+  const barsiRecords: BarsiRecord[] = [
+    {
+      id: "barsi_shuhada_ummah",
+      ownerUserId: "usr_super_admin",
+      ownerName: "Sanctuary Endowment",
+      personName: "All Marhumeen of the Ummah & Parents of Believers",
+      urduName: "جملہ مرحومینِ امتِ مسلمہ و والدینِ مومنین",
+      relation: "Collective Ummah Isal-e-Sawab",
+      hijriMonth: 8,
+      hijriDay: 15,
+      restingPlaceCity: "Jannat al-Baqi & Worldwide",
+      qabrastanName: "Global Collective Khatm",
+      memoryNote:
+        "Join believers worldwide in dedicating Surah Al-Fatihah, Surah Yasin, Durood-e-Pak, and Paras of the Holy Quran to all departed believers who have no one left to remember them.",
+      favoriteWird: "Surah Yasin & 3x Surah Al-Ikhlas",
+      visibility: "community",
+      khatmParas: {
+        "1": "Mufti Salman",
+        "2": "Maulana Tariq",
+        "3": "Hafiz Bilal",
+        "30": "Sanctuary Member",
+      },
+      totalFatihaCount: 314,
+      totalDuroodCount: 1240,
+      totalYasinCount: 42,
+      giftLogs: [
+        {
+          id: "g_seed_1",
+          donorName: "Maulana Tariq Qadri",
+          giftType: "Surah Yasin",
+          count: 1,
+          createdAt: nowIso,
+        },
+        {
+          id: "g_seed_2",
+          donorName: "Sanctuary Member",
+          giftType: "Durood-e-Pak (100x)",
+          count: 100,
+          createdAt: nowIso,
+        },
+      ],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      id: "barsi_ulama_mashaykh",
+      ownerUserId: "usr_scholar_editor",
+      ownerName: "Maulana Tariq Qadri",
+      personName: "Mashaykh-e-Kiram & Sunni Scholars of Ahl-e-Sunnat",
+      urduName: "مشائخِ عظام و علمائے اہلِ سنت",
+      relation: "Teachers & Spiritual Guides",
+      hijriMonth: 2,
+      hijriDay: 25,
+      restingPlaceCity: "Madinah, Baghdad, Ajmer, Bareilly & Lahore",
+      qabrastanName: "Sacred Mazarats",
+      memoryNote:
+        "Dedicated to the scholars, Muhaddithin, Fuqaha, and Awliya who preserved authentic Sunni Hanafi creed and transmitted Kanzul Iman & Bahar-e-Shariat to us.",
+      favoriteWird: "Durood-e-Razawiyya (100x)",
+      visibility: "community",
+      khatmParas: {
+        "1": "Hafiz Bilal",
+        "15": "Mufti Salman",
+      },
+      totalFatihaCount: 186,
+      totalDuroodCount: 890,
+      totalYasinCount: 27,
+      giftLogs: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+  ];
+
+  return {
+    auliyaRecords,
+    ursEvents,
+    barsiRecords,
+    modules: DEFAULT_MODULES.map((m) => ({ ...m })),
+    zakatConfig: {
+      ...DEFAULT_ZAKAT_CONFIG,
+      currencies: DEFAULT_ZAKAT_CONFIG.currencies.map((c) => ({ ...c })),
+    },
+    gamificationConfig: {
+      ranks: DEFAULT_GAMIFICATION.ranks.map((r) => ({ ...r })),
+      dailyQuests: DEFAULT_GAMIFICATION.dailyQuests.map((q) => ({ ...q })),
+      xpRewards: { ...DEFAULT_GAMIFICATION.xpRewards },
+    },
+    platformSettings: { ...DEFAULT_SETTINGS },
+  };
+}
+
 export async function createInitialBackendSnapshot(): Promise<BackendDatabaseSnapshot> {
   const nowIso = "2026-11-16T00:00:00.000Z";
-  const demoSalt = "sanctuary_seed_salt_v1";
+  const demoSalt = randomToken("seed_salt");
+
+  // Seed passwords come from environment variables in production, or random non-guessable values
+  // if not provided, preventing hardcoded public admin credentials.
+  const adminSecret =
+    process.env.SEED_SUPER_ADMIN_PASSWORD ||
+    (isDemoAuthEnabled() ? "Admin@786" : randomToken("init_adm"));
+  const editorSecret =
+    process.env.SEED_EDITOR_PASSWORD ||
+    (isDemoAuthEnabled() ? "Editor@786" : randomToken("init_ed"));
+  const creatorSecret =
+    process.env.SEED_CREATOR_PASSWORD ||
+    (isDemoAuthEnabled() ? "Creator@786" : randomToken("init_cr"));
+  const memberSecret =
+    process.env.SEED_MEMBER_PASSWORD ||
+    (isDemoAuthEnabled() ? "Member@786" : randomToken("init_mb"));
 
   const [adminHash, editorHash, creatorHash, memberHash] = await Promise.all([
-    hashPasswordWithSalt("Admin@786", demoSalt),
-    hashPasswordWithSalt("Editor@786", demoSalt),
-    hashPasswordWithSalt("Creator@786", demoSalt),
-    hashPasswordWithSalt("Member@786", demoSalt),
+    hashPasswordWithSalt(adminSecret, demoSalt),
+    hashPasswordWithSalt(editorSecret, demoSalt),
+    hashPasswordWithSalt(creatorSecret, demoSalt),
+    hashPasswordWithSalt(memberSecret, demoSalt),
   ]);
 
   const users: UserAccount[] = [
@@ -736,11 +896,11 @@ export async function createInitialBackendSnapshot(): Promise<BackendDatabaseSna
     },
     {
       id: "usr_community_member",
-      name: "Tanvir Ahassan",
+      name: "Sanctuary Member",
       email: "member@auliyacalendar.org",
       role: "member",
       title: "Devoted Sanctuary Companion",
-      city: "Dhaka",
+      city: "Global",
       avatarColor: "#A855F7",
       status: "active",
       xp: 1320,
@@ -751,105 +911,13 @@ export async function createInitialBackendSnapshot(): Promise<BackendDatabaseSna
     },
   ];
 
-  const auliyaRecords: ManagedAuliyaRecord[] = AULIYA_DATA.map((a, idx) => ({
-    ...a,
-    createdByUserId: "usr_scholar_editor",
-    createdByName: "Maulana Tariq Qadri",
-    verifiedByName: "Mufti Salman Razavi",
-    updatedAt: nowIso,
-    featured: idx < 4,
-  }));
-
-  const ursEvents: UrsEventRecord[] = DEFAULT_URS_EVENTS.map((ev) => ({
-    ...ev,
-    createdByUserId: "usr_scholar_editor",
-    createdByName: "Maulana Tariq Qadri",
-    updatedAt: nowIso,
-  }));
-
-  const barsiRecords: BarsiRecord[] = [
-    {
-      id: "barsi_shuhada_ummah",
-      ownerUserId: "usr_super_admin",
-      ownerName: "Sanctuary Endowment",
-      personName: "All Marhumeen of the Ummah & Parents of Believers",
-      urduName: "جملہ مرحومینِ امتِ مسلمہ و والدینِ مومنین",
-      relation: "Collective Ummah Isal-e-Sawab",
-      hijriMonth: 8,
-      hijriDay: 15,
-      restingPlaceCity: "Jannat al-Baqi & Worldwide",
-      qabrastanName: "Global Collective Khatm",
-      memoryNote:
-        "Join believers worldwide in dedicating Surah Al-Fatihah, Surah Yasin, Durood-e-Pak, and Paras of the Holy Quran to all departed believers who have no one left to remember them.",
-      favoriteWird: "Surah Yasin & 3x Surah Al-Ikhlas",
-      visibility: "community",
-      khatmParas: {
-        "1": "Mufti Salman",
-        "2": "Maulana Tariq",
-        "3": "Hafiz Bilal",
-        "30": "Tanvir Ahassan",
-      },
-      totalFatihaCount: 314,
-      totalDuroodCount: 1240,
-      totalYasinCount: 42,
-      giftLogs: [
-        {
-          id: "g_seed_1",
-          donorName: "Maulana Tariq Qadri",
-          giftType: "Surah Yasin",
-          count: 1,
-          createdAt: nowIso,
-        },
-        {
-          id: "g_seed_2",
-          donorName: "Tanvir Ahassan",
-          giftType: "Durood-e-Pak (100x)",
-          count: 100,
-          createdAt: nowIso,
-        },
-      ],
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    {
-      id: "barsi_ulama_mashaykh",
-      ownerUserId: "usr_scholar_editor",
-      ownerName: "Maulana Tariq Qadri",
-      personName: "Mashaykh-e-Kiram & Sunni Scholars of Ahl-e-Sunnat",
-      urduName: "مشائخِ عظام و علمائے اہلِ سنت",
-      relation: "Teachers & Spiritual Guides",
-      hijriMonth: 2,
-      hijriDay: 25,
-      restingPlaceCity: "Madinah, Baghdad, Ajmer, Bareilly & Lahore",
-      qabrastanName: "Sacred Mazarats",
-      memoryNote:
-        "Dedicated to the scholars, Muhaddithin, Fuqaha, and Awliya who preserved authentic Sunni Hanafi creed and transmitted Kanzul Iman & Bahar-e-Shariat to us.",
-      favoriteWird: "Durood-e-Razawiyya (100x)",
-      visibility: "community",
-      khatmParas: {
-        "1": "Hafiz Bilal",
-        "15": "Mufti Salman",
-      },
-      totalFatihaCount: 186,
-      totalDuroodCount: 890,
-      totalYasinCount: 27,
-      giftLogs: [],
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-  ];
+  const seeds = getDefaultSeedCollections();
 
   const db: BackendDatabaseSnapshot = {
     schemaVersion: 2,
     users,
     sessions: [],
-    auliyaRecords,
-    ursEvents,
-    barsiRecords,
-    modules: DEFAULT_MODULES,
-    zakatConfig: DEFAULT_ZAKAT_CONFIG,
-    gamificationConfig: DEFAULT_GAMIFICATION,
-    platformSettings: DEFAULT_SETTINGS,
+    ...seeds,
     auditLogs: [],
   };
 
@@ -863,13 +931,34 @@ export async function createInitialBackendSnapshot(): Promise<BackendDatabaseSna
   return db;
 }
 
+/**
+ * Produce a sanitized database export suitable for backup download:
+ * NEVER exports password salts, password hashes, or live bearer session tokens.
+ */
+export function sanitizeSnapshotForExport(db: BackendDatabaseSnapshot) {
+  return {
+    schemaVersion: db.schemaVersion,
+    exportedAt: new Date().toISOString(),
+    users: db.users.map(stripSecretFields),
+    sessions: [] as AuthSessionRecord[],
+    auliyaRecords: db.auliyaRecords,
+    ursEvents: db.ursEvents,
+    barsiRecords: db.barsiRecords,
+    modules: db.modules,
+    zakatConfig: db.zakatConfig,
+    gamificationConfig: db.gamificationConfig,
+    platformSettings: db.platformSettings,
+    auditLogs: db.auditLogs,
+  };
+}
+
 export function resolveSessionUser(
   db: BackendDatabaseSnapshot,
   token?: string | null
 ): UserAccount | null {
   if (!token) return null;
   const now = Date.now();
-  const sess = db.sessions.find((s) => s.token === token);
+  const sess = db.sessions.find((s) => constantTimeEqual(s.token, token));
   if (!sess) return null;
   if (Date.parse(sess.expiresAt) < now) return null;
   const user = db.users.find((u) => u.id === sess.userId);
@@ -904,13 +993,16 @@ export function buildPublicView(
     if (currentUser && (b.ownerUserId === currentUser.id || currentUser.role === "super_admin")) {
       return true;
     }
-    return b.ownerUserId === "guest_local";
+    // Only expose local guest records in isolated browser local-engine mode, NEVER on shared server-api
+    return backendMode === "local-engine" && b.ownerUserId === "guest_local";
   });
 
   const includeUsers =
     currentUser &&
     (hasPermission(currentUser.role, "users:manage") ||
       hasPermission(currentUser.role, "audit:view"));
+
+  const includeAudit = Boolean(currentUser && hasPermission(currentUser.role, "audit:view"));
 
   return {
     currentUser: currentUser ? stripSecretFields(currentUser) : null,
@@ -922,14 +1014,18 @@ export function buildPublicView(
     zakatConfig: db.zakatConfig,
     gamificationConfig: db.gamificationConfig,
     platformSettings: db.platformSettings,
-    auditLogs: db.auditLogs.slice(0, 60),
+    auditLogs: includeAudit ? db.auditLogs.slice(0, 60) : [],
     backendMode,
   };
 }
 
-function createSessionForUser(db: BackendDatabaseSnapshot, user: UserAccount): AuthSessionRecord {
-  const createdAt = new Date().toISOString();
-  const expiresAt = new Date(Date.now() + 30 * 86400_000).toISOString();
+export function createSessionForUser(
+  db: BackendDatabaseSnapshot,
+  user: UserAccount
+): AuthSessionRecord {
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + 30 * 86400_000).toISOString();
   const session: AuthSessionRecord = {
     token: randomToken("sanctuary_sess"),
     userId: user.id,
@@ -937,7 +1033,11 @@ function createSessionForUser(db: BackendDatabaseSnapshot, user: UserAccount): A
     expiresAt,
   };
   user.lastLoginAt = createdAt;
-  db.sessions = [session, ...db.sessions.filter((s) => s.userId !== user.id)].slice(0, 100);
+  // Prune expired sessions and allow up to 5 concurrent devices per user
+  const active = db.sessions.filter((s) => Date.parse(s.expiresAt) > now);
+  const userSessions = active.filter((s) => s.userId === user.id).slice(0, 4);
+  const otherSessions = active.filter((s) => s.userId !== user.id);
+  db.sessions = [session, ...userSessions, ...otherSessions].slice(0, 5000);
   return session;
 }
 
@@ -970,7 +1070,10 @@ export async function opRegisterUser(
   const salt = randomToken("salt");
   const passwordHash = await hashPasswordWithSalt(password, salt);
   const nowIso = new Date().toISOString();
-  const role: UserRole = parsed.data.requestedRole === "creator" ? "creator" : "member";
+  // SECURITY: Public self-registration ALWAYS starts as 'member'.
+  // Super Admins promote vetted scholars/contributors to 'creator' or 'editor'.
+  const role: UserRole = "member";
+  const wantsCreator = parsed.data.requestedRole === "creator";
 
   const colors = ["#A855F7", "#10B981", "#38BDF8", "#F59E0B", "#EC4899"];
   const newUser: UserAccount = {
@@ -978,7 +1081,7 @@ export async function opRegisterUser(
     name,
     email,
     role,
-    title: role === "creator" ? "Community Archive Creator" : "Sanctuary Member",
+    title: wantsCreator ? "Member (Creator Access Requested)" : "Sanctuary Member",
     city: parsed.data.city || "Global",
     avatarColor: colors[db.users.length % colors.length],
     status: "active",
@@ -994,7 +1097,12 @@ export async function opRegisterUser(
 
   db.users.push(newUser);
   const sess = createSessionForUser(db, newUser);
-  await appendAuditLog(db, newUser, "USER_SELF_REGISTERED", `${newUser.email} (${newUser.role})`);
+  await appendAuditLog(
+    db,
+    newUser,
+    "USER_SELF_REGISTERED",
+    `${newUser.email} (member${wantsCreator ? ", requested creator review" : ""})`
+  );
   return { user: stripSecretFields(newUser), token: sess.token };
 }
 
@@ -1031,6 +1139,9 @@ export async function opDemoSwitchRole(
   db: BackendDatabaseSnapshot,
   role: UserRole
 ): Promise<{ user: PublicUserAccount; token: string }> {
+  if (!isDemoAuthEnabled()) {
+    throw new BackendError("Demo role switching is disabled.", 403);
+  }
   const user = db.users.find((u) => u.role === role && u.status === "active");
   if (!user) {
     throw new BackendError(`No active ${role} profile available.`, 404);
@@ -1042,7 +1153,7 @@ export async function opDemoSwitchRole(
 
 export async function opLogoutSession(db: BackendDatabaseSnapshot, token?: string | null): Promise<void> {
   if (!token) return;
-  db.sessions = db.sessions.filter((s) => s.token !== token);
+  db.sessions = db.sessions.filter((s) => !constantTimeEqual(s.token, token));
 }
 
 export async function opUpdateUserProfile(
@@ -1056,21 +1167,26 @@ export async function opUpdateUserProfile(
     progress?: UserProgressSnapshot;
   }
 ): Promise<PublicUserAccount> {
-  if (patch.name && patch.name.trim().length >= 2) actor.name = patch.name.trim();
-  if (patch.title !== undefined) actor.title = patch.title.trim().slice(0, 60);
-  if (patch.city !== undefined) actor.city = patch.city.trim().slice(0, 50);
-  if (typeof patch.xpDelta === "number" && Number.isFinite(patch.xpDelta)) {
-    actor.xp = Math.max(0, actor.xp + Math.round(patch.xpDelta));
+  const parsed = UpdateProfileSchema.safeParse(patch);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid profile update.", 400);
   }
-  if (patch.progress) {
+  const data = parsed.data;
+  if (data.name && data.name.length >= 2) actor.name = data.name;
+  if (data.title !== undefined) actor.title = data.title;
+  if (data.city !== undefined) actor.city = data.city;
+  if (typeof data.xpDelta === "number" && Number.isFinite(data.xpDelta)) {
+    actor.xp = Math.max(0, actor.xp + Math.round(data.xpDelta));
+  }
+  if (data.progress) {
     const prev = actor.progress || {};
     actor.progress = {
-      streakDays: Math.max(prev.streakDays ?? 0, patch.progress.streakDays ?? 0),
-      bestQuizTier: Math.max(prev.bestQuizTier ?? 0, patch.progress.bestQuizTier ?? 0),
-      lastQuranRef: patch.progress.lastQuranRef || prev.lastQuranRef,
-      tasbihTotalToday: Math.max(prev.tasbihTotalToday ?? 0, patch.progress.tasbihTotalToday ?? 0),
-      hawlHijriMonth: patch.progress.hawlHijriMonth ?? prev.hawlHijriMonth,
-      hawlHijriDay: patch.progress.hawlHijriDay ?? prev.hawlHijriDay,
+      streakDays: Math.max(prev.streakDays ?? 0, data.progress.streakDays ?? 0),
+      bestQuizTier: Math.max(prev.bestQuizTier ?? 0, data.progress.bestQuizTier ?? 0),
+      lastQuranRef: data.progress.lastQuranRef || prev.lastQuranRef,
+      tasbihTotalToday: Math.max(prev.tasbihTotalToday ?? 0, data.progress.tasbihTotalToday ?? 0),
+      hawlHijriMonth: data.progress.hawlHijriMonth ?? prev.hawlHijriMonth,
+      hawlHijriDay: data.progress.hawlHijriDay ?? prev.hawlHijriDay,
       updatedAt: new Date().toISOString(),
     };
   }
@@ -1093,7 +1209,12 @@ export async function opAdminUpdateUser(
   if (!target) throw new BackendError("Target user not found.", 404);
 
   if (parsed.data.role) target.role = parsed.data.role;
-  if (parsed.data.status) target.status = parsed.data.status;
+  if (parsed.data.status) {
+    target.status = parsed.data.status;
+    if (parsed.data.status === "suspended") {
+      db.sessions = db.sessions.filter((s) => s.userId !== target.id);
+    }
+  }
   if (parsed.data.title !== undefined) target.title = parsed.data.title.trim();
 
   await appendAuditLog(
@@ -1121,10 +1242,11 @@ export async function opUpsertAuliya(
     throw new BackendError(parsed.error.issues[0]?.message || "Invalid Auliya profile fields.", 400);
   }
 
-  const slug = (input.id || input.slug || input.name)
+  const rawSlug = (input.id || input.slug || input.name)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+  const slug = rawSlug || `auliya-${Date.now().toString(36)}`;
 
   const existingIdx = db.auliyaRecords.findIndex((a) => a.id === slug);
   const existing = existingIdx >= 0 ? db.auliyaRecords[existingIdx] : null;
@@ -1142,7 +1264,14 @@ export async function opUpsertAuliya(
 
   let nextStatus: ManagedAuliyaRecord["status"] = input.status || existing?.status || "Draft";
   if (nextStatus === "Published" && !hasPermission(actor.role, "auliya:publish")) {
-    // Creators automatically route to Scholarly Verification instead of direct publish
+    nextStatus = "Scholarly Verification";
+  } else if (
+    nextStatus === "Published" &&
+    db.platformSettings.requireScholarVerificationForPublish &&
+    existing?.status !== "Published" &&
+    actor.role !== "super_admin"
+  ) {
+    // Enforce two-step review queue when enabled in platformSettings
     nextStatus = "Scholarly Verification";
   }
 
@@ -1169,7 +1298,7 @@ export async function opUpsertAuliya(
     country: input.country.trim(),
     lat: Number.isFinite(Number(input.lat)) ? Number(input.lat) : existing?.lat ?? 27.1767,
     lng: Number.isFinite(Number(input.lng)) ? Number(input.lng) : existing?.lng ?? 78.0081,
-    shrineImage: input.shrineImage || existing?.shrineImage || "/images/shrines/bareilly.jpg",
+    shrineImage: sanitizeAssetUrl(input.shrineImage ?? existing?.shrineImage),
     shortSummary:
       input.shortSummary?.trim() ||
       existing?.shortSummary ||
@@ -1179,9 +1308,18 @@ export async function opUpsertAuliya(
       input.shortSummary?.trim() ||
       existing?.fullTazkirah ||
       "Biography curated through the Sanctuary Scholarly CMS.",
+    earlyLifeAndEducation: input.earlyLifeAndEducation ?? existing?.earlyLifeAndEducation,
+    spiritualLineageAndTraining:
+      input.spiritualLineageAndTraining ?? existing?.spiritualLineageAndTraining,
+    reformAndLegacy: input.reformAndLegacy ?? existing?.reformAndLegacy,
+    lifeTimeline: input.lifeTimeline ?? existing?.lifeTimeline,
+    goldenSayings: input.goldenSayings ?? existing?.goldenSayings,
+    dailyWird: input.dailyWird ?? existing?.dailyWird,
+    architecturalDetails: input.architecturalDetails ?? existing?.architecturalDetails,
     shrineArchitecture: input.shrineArchitecture ?? existing?.shrineArchitecture,
     visitingGuide: input.visitingGuide ?? existing?.visitingGuide,
     famousQuotes: input.famousQuotes ?? existing?.famousQuotes,
+    shajrahChain: input.shajrahChain ?? existing?.shajrahChain,
     karamat: input.karamat?.length
       ? input.karamat
       : existing?.karamat || ["Preserved in classical Sunni Tazkirah literature."],
@@ -1195,7 +1333,7 @@ export async function opUpsertAuliya(
     gallery: input.gallery ?? existing?.gallery ?? [],
     videos: input.videos ?? existing?.videos ?? [],
     books: input.books ?? existing?.books ?? [],
-    murshidId: input.murshidId ?? existing?.murshidId ?? "ghaus-e-azam",
+    murshidId: input.murshidId !== undefined ? input.murshidId : existing?.murshidId,
     silsilaChain: input.silsilaChain ?? existing?.silsilaChain,
     khulafaNames: input.khulafaNames ?? existing?.khulafaNames ?? [],
     status: nextStatus,
@@ -1211,9 +1349,10 @@ export async function opUpsertAuliya(
     db.auliyaRecords[existingIdx] = record;
   } else {
     db.auliyaRecords = [record, ...db.auliyaRecords];
+    // Award curator XP only on new submissions (not repeated saves)
+    actor.xp += db.gamificationConfig.xpRewards.curatorSubmission;
   }
 
-  actor.xp += db.gamificationConfig.xpRewards.curatorSubmission;
   await appendAuditLog(
     db,
     actor,
@@ -1250,12 +1389,12 @@ export async function opUpsertUrs(
     throw new BackendError(parsed.error.issues[0]?.message || "Invalid Urs event fields.", 400);
   }
 
-  const id =
-    input.id ||
-    `urs_${input.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "_")
-      .slice(0, 32)}_${Date.now().toString(36).slice(-4)}`;
+  const slugPart = input.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 32) || "event";
+  const id = input.id || `urs_${slugPart}_${Date.now().toString(36).slice(-4)}`;
 
   const existingIdx = db.ursEvents.findIndex((u) => u.id === id);
   const existing = existingIdx >= 0 ? db.ursEvents[existingIdx] : null;
@@ -1268,8 +1407,15 @@ export async function opUpsertUrs(
     throw new BackendError("Editor or Super Admin permission required to edit this Urs record.", 403);
   }
 
-  let nextStatus: UrsEventRecord["status"] = input.status || existing?.status || "Published";
+  let nextStatus: UrsEventRecord["status"] = input.status || existing?.status || "Draft";
   if (nextStatus === "Published" && !hasPermission(actor.role, "urs:publish")) {
+    nextStatus = "Scholarly Verification";
+  } else if (
+    nextStatus === "Published" &&
+    db.platformSettings.requireScholarVerificationForPublish &&
+    existing?.status !== "Published" &&
+    actor.role !== "super_admin"
+  ) {
     nextStatus = "Scholarly Verification";
   }
 
@@ -1334,8 +1480,12 @@ export async function opDeleteUrs(
 export async function opUpsertBarsi(
   db: BackendDatabaseSnapshot,
   actor: UserAccount | null,
-  input: Partial<BarsiRecord> & { personName: string; hijriMonth: number; hijriDay: number }
+  input: Partial<BarsiRecord> & { personName: string; hijriMonth: number; hijriDay: number },
+  isLocalEngine = false
 ): Promise<BarsiRecord> {
+  if (!actor && !isLocalEngine) {
+    throw new BackendError("Sign in to save Barsi records.", 401);
+  }
   const parsed = BarsiUpsertSchema.safeParse(input);
   if (!parsed.success) {
     throw new BackendError(parsed.error.issues[0]?.message || "Invalid Barsi record fields.", 400);
@@ -1346,10 +1496,11 @@ export async function opUpsertBarsi(
   const existingIdx = db.barsiRecords.findIndex((b) => b.id === id);
   const existing = existingIdx >= 0 ? db.barsiRecords[existingIdx] : null;
 
+  const isLocalGuestOwner = isLocalEngine && existing?.ownerUserId === "guest_local";
   if (
     existing &&
     existing.ownerUserId !== ownerId &&
-    existing.ownerUserId !== "guest_local" &&
+    !isLocalGuestOwner &&
     (!actor || !hasPermission(actor.role, "barsi:moderate_community"))
   ) {
     throw new BackendError("You can only edit your own Family Barsi records.", 403);
@@ -1402,6 +1553,19 @@ export async function opUpsertBarsi(
   return record;
 }
 
+function assertCanAccessBarsi(
+  rec: BarsiRecord,
+  actor: UserAccount | null,
+  isLocalEngine: boolean
+): void {
+  if (rec.visibility === "community") return;
+  if (actor && (rec.ownerUserId === actor.id || hasPermission(actor.role, "barsi:moderate_community"))) {
+    return;
+  }
+  if (isLocalEngine && rec.ownerUserId === "guest_local") return;
+  throw new BackendError("Not authorized to interact with this private Barsi memorial.", 403);
+}
+
 export async function opLogBarsiGift(
   db: BackendDatabaseSnapshot,
   actor: UserAccount | null,
@@ -1410,16 +1574,23 @@ export async function opLogBarsiGift(
     donorName?: string;
     giftType: BarsiIsalGiftLog["giftType"];
     count?: number;
-  }
+  },
+  isLocalEngine = false
 ): Promise<BarsiRecord> {
-  const rec = db.barsiRecords.find((b) => b.id === payload.barsiId);
+  const parsed = BarsiGiftSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid gift details.", 400);
+  }
+  const rec = db.barsiRecords.find((b) => b.id === parsed.data.barsiId);
   if (!rec) throw new BackendError("Barsi record not found.", 404);
-  const count = Math.max(1, Number(payload.count ?? 1));
-  const donorName = payload.donorName?.trim() || actor?.name || "Believer";
+  assertCanAccessBarsi(rec, actor, isLocalEngine);
 
-  if (payload.giftType === "Durood-e-Pak (100x)") {
+  const count = parsed.data.count ?? 1;
+  const donorName = parsed.data.donorName || actor?.name || "Believer";
+
+  if (parsed.data.giftType === "Durood-e-Pak (100x)") {
     rec.totalDuroodCount += count;
-  } else if (payload.giftType === "Surah Yasin") {
+  } else if (parsed.data.giftType === "Surah Yasin") {
     rec.totalYasinCount += count;
   } else {
     rec.totalFatihaCount += count;
@@ -1428,7 +1599,7 @@ export async function opLogBarsiGift(
   const log: BarsiIsalGiftLog = {
     id: randomToken("gift"),
     donorName,
-    giftType: payload.giftType,
+    giftType: parsed.data.giftType,
     count,
     createdAt: new Date().toISOString(),
   };
@@ -1441,18 +1612,72 @@ export async function opLogBarsiGift(
 export async function opToggleBarsiPara(
   db: BackendDatabaseSnapshot,
   actor: UserAccount | null,
-  payload: { barsiId: string; paraNumber: number; readerName?: string }
+  payload: {
+    barsiId: string;
+    paraNumber: number;
+    readerName?: string;
+    action?: "claim" | "unclaim" | "reset-cycle";
+  },
+  isLocalEngine = false
 ): Promise<BarsiRecord> {
-  const rec = db.barsiRecords.find((b) => b.id === payload.barsiId);
-  if (!rec) throw new BackendError("Barsi record not found.", 404);
-  const p = String(Math.max(1, Math.min(30, Math.round(payload.paraNumber))));
-  const nextParas = { ...rec.khatmParas };
-  if (nextParas[p]) {
-    delete nextParas[p];
-  } else {
-    nextParas[p] = payload.readerName?.trim() || actor?.name || "Completed ✓";
-    if (actor) actor.xp += 30;
+  const parsed = BarsiParaSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid Para action.", 400);
   }
+  const rec = db.barsiRecords.find((b) => b.id === parsed.data.barsiId);
+  if (!rec) throw new BackendError("Barsi record not found.", 404);
+  assertCanAccessBarsi(rec, actor, isLocalEngine);
+
+  const isPrivileged =
+    Boolean(actor && (rec.ownerUserId === actor.id || hasPermission(actor.role, "barsi:moderate_community"))) ||
+    (isLocalEngine && rec.ownerUserId === "guest_local");
+
+  if (parsed.data.action === "reset-cycle") {
+    if (!isPrivileged) {
+      throw new BackendError("Only the memorial owner or moderator can start a new Khatm cycle.", 403);
+    }
+    rec.khatmParas = {};
+    rec.updatedAt = new Date().toISOString();
+    return rec;
+  }
+
+  if (parsed.data.paraNumber < 1 || parsed.data.paraNumber > 30) {
+    throw new BackendError("Para number must be between 1 and 30.", 400);
+  }
+
+  const p = String(parsed.data.paraNumber);
+  const nextParas = { ...rec.khatmParas };
+  const existingReader = nextParas[p];
+  const reader = parsed.data.readerName || actor?.name || "Believer";
+
+  if (parsed.data.action === "unclaim") {
+    if (!existingReader) return rec;
+    if (!isPrivileged && existingReader.toLowerCase() !== reader.toLowerCase()) {
+      throw new BackendError(
+        `Para ${p} is claimed by ${existingReader}. Only they or the memorial owner can release it.`,
+        403
+      );
+    }
+    delete nextParas[p];
+  } else if (parsed.data.action === "claim") {
+    // Non-destructive claim: never overwrite another family member's simultaneous claim
+    if (existingReader) return rec;
+    nextParas[p] = reader;
+  } else {
+    // Legacy toggle fallback: only unclaim if privileged or matching reader
+    if (existingReader) {
+      if (!isPrivileged && existingReader.toLowerCase() !== reader.toLowerCase()) {
+        throw new BackendError(
+          `Para ${p} is already claimed by ${existingReader}.`,
+          409
+        );
+      }
+      delete nextParas[p];
+    } else {
+      nextParas[p] = reader;
+    }
+  }
+
   rec.khatmParas = nextParas;
   rec.updatedAt = new Date().toISOString();
   return rec;
@@ -1461,14 +1686,19 @@ export async function opToggleBarsiPara(
 export async function opDeleteBarsi(
   db: BackendDatabaseSnapshot,
   actor: UserAccount | null,
-  id: string
+  id: string,
+  isLocalEngine = false
 ): Promise<void> {
+  if (!actor && !isLocalEngine) {
+    throw new BackendError("Authentication required to delete Barsi records.", 401);
+  }
   const rec = db.barsiRecords.find((b) => b.id === id);
   if (!rec) throw new BackendError("Barsi record not found.", 404);
   const ownerId = actor?.id || "guest_local";
+  const isLocalGuestOwner = isLocalEngine && rec.ownerUserId === "guest_local";
   if (
     rec.ownerUserId !== ownerId &&
-    rec.ownerUserId !== "guest_local" &&
+    !isLocalGuestOwner &&
     (!actor || !hasPermission(actor.role, "barsi:moderate_community"))
   ) {
     throw new BackendError("Not authorized to delete this Barsi record.", 403);
@@ -1485,7 +1715,11 @@ export async function opSaveModules(
   if (!actor || !hasPermission(actor.role, "modules:manage")) {
     throw new BackendError("Editor or Super Admin permission (modules:manage) required.", 403);
   }
-  db.modules = modules
+  const parsed = ModulesSaveSchema.safeParse(modules);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid module configuration.", 400);
+  }
+  db.modules = parsed.data
     .slice()
     .sort((a, b) => a.order - b.order)
     .map((m, i) => ({ ...m, order: i + 1 }));
@@ -1501,11 +1735,15 @@ export async function opSaveZakatConfig(
   if (!actor || !hasPermission(actor.role, "zakat:manage_rates")) {
     throw new BackendError("Editor or Super Admin permission (zakat:manage_rates) required.", 403);
   }
+  const parsed = ZakatConfigSchema.safeParse(zakatConfig);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid Zakat configuration.", 400);
+  }
   db.zakatConfig = {
-    ...zakatConfig,
+    ...parsed.data,
     updatedAt: new Date().toISOString(),
   };
-  await appendAuditLog(db, actor, "ZAKAT_BENCHMARKS_UPDATED", `${zakatConfig.currencies.length} currencies`);
+  await appendAuditLog(db, actor, "ZAKAT_BENCHMARKS_UPDATED", `${parsed.data.currencies.length} currencies`);
   return db.zakatConfig;
 }
 
@@ -1517,7 +1755,14 @@ export async function opSaveGamificationConfig(
   if (!actor || !hasPermission(actor.role, "gamification:manage")) {
     throw new BackendError("Super Admin permission (gamification:manage) required.", 403);
   }
-  db.gamificationConfig = gamificationConfig;
+  const parsed = GamificationConfigSchema.safeParse(gamificationConfig);
+  if (!parsed.success) {
+    throw new BackendError(
+      parsed.error.issues[0]?.message || "Invalid gamification configuration.",
+      400
+    );
+  }
+  db.gamificationConfig = parsed.data;
   await appendAuditLog(db, actor, "GAMIFICATION_CONFIG_UPDATED", "Updated Spiritual Ranks & Daily Quests");
   return db.gamificationConfig;
 }
@@ -1530,9 +1775,13 @@ export async function opSavePlatformSettings(
   if (!actor || !hasPermission(actor.role, "settings:manage")) {
     throw new BackendError("Super Admin permission (settings:manage) required.", 403);
   }
+  const parsed = PlatformSettingsPatchSchema.safeParse(settings);
+  if (!parsed.success) {
+    throw new BackendError(parsed.error.issues[0]?.message || "Invalid platform settings.", 400);
+  }
   db.platformSettings = {
     ...db.platformSettings,
-    ...settings,
+    ...(parsed.data as Partial<PlatformSettings>),
     updatedAt: new Date().toISOString(),
   };
   await appendAuditLog(db, actor, "PLATFORM_SETTINGS_UPDATED", db.platformSettings.platformTitle);
@@ -1619,7 +1868,24 @@ export async function opRestoreSnapshot(
       400
     );
   }
-  const restored = rawSnapshot as BackendDatabaseSnapshot;
+  const snap = rawSnapshot as BackendDatabaseSnapshot;
+  // Ensure every restored user has valid credential fields (sanitized exports strip passwordHash/Salt)
+  const fallbackSalt = randomToken("restored_salt");
+  const fallbackHash = await hashPasswordWithSalt(randomToken("locked_pwd"), fallbackSalt);
+  const safeUsers: UserAccount[] = snap.users.map((u) => ({
+    ...u,
+    passwordSalt: u.passwordSalt || fallbackSalt,
+    passwordHash: u.passwordHash || fallbackHash,
+  }));
+  const restored: BackendDatabaseSnapshot = {
+    ...snap,
+    users: safeUsers,
+    sessions: [],
+    auliyaRecords: snap.auliyaRecords.map((a) => ({
+      ...a,
+      shrineImage: sanitizeAssetUrl(a.shrineImage),
+    })),
+  };
   await appendAuditLog(
     restored,
     actor,
@@ -1628,4 +1894,5 @@ export async function opRestoreSnapshot(
   );
   return restored;
 }
+
 

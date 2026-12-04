@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" role="img" aria-label="Architectural illustration of Rauza Sharif, Sirhind">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#05211A"/>
+      <stop offset="55%" stop-color="#0B3B2E"/>
+      <stop offset="100%" stop-color="#145340"/>
+    </linearGradient>
+    <linearGradient id="ivory" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFDF8"/>
+      <stop offset="100%" stop-color="#E5DDD0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#sky)"/>
+  <circle cx="240" cy="140" r="64" fill="#34D399" opacity="0.14"/>
+  <circle cx="240" cy="140" r="28" fill="#ECFDF5" opacity="0.85"/>
+  <!-- Mughal-Naqshbandi Sanctuary Base -->
+  <rect x="270" y="340" width="660" height="185" rx="6" fill="url(#ivory)"/>
+  <!-- Central White Dome -->
+  <path d="M450 340 C450 200 515 152 600 136 C685 152 750 200 750 340 Z" fill="#F8F5EC"/>
+  <path d="M584 140 L600 94 L616 140 Z" fill="#F59E0B"/>
+  <!-- Flanking Chhatris -->
+  <rect x="305" y="275" width="76" height="65" fill="#F1ECE1"/>
+  <path d="M295 275 Q343 222 391 275 Z" fill="#10B981"/>
+  <rect x="819" y="275" width="76" height="65" fill="#F1ECE1"/>
+  <path d="M809 275 Q857 222 905 275 Z" fill="#10B981"/>
+  <!-- Three Mughal Arches -->
+  <path d="M525 525 L525 410 Q600 350 675 410 L675 525 Z" fill="#0A2E24"/>
+  <path d="M330 525 L330 438 Q378 395 426 438 L426 525 Z" fill="#0F3C30"/>
+  <path d="M774 525 L774 438 Q822 395 870 438 L870 525 Z" fill="#0F3C30"/>
+  <rect x="0" y="525" width="1200" height="150" fill="#062019"/>
+  <text x="600" y="618" text-anchor="middle" fill="#A7F3D0" font-family="Georgia, serif" font-size="28" letter-spacing="2">RAUZA SHARIF • SIRHIND SHARIF (ARCHITECTURAL ARTWORK)</text>
+</svg>

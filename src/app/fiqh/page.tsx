@@ -1238,6 +1238,27 @@ function FiqhHadithInner() {
     "All" | "Completed" | "Remaining"
   >("All");
 
+  // Cancel browser speech synthesis on unmount, tab switch, or step change
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [activeTab, guidedStepIdx, prayerSubTab]);
+
+  // Reset Hadith page to 1 whenever book, section, search, grade, or bookmark filters change
+  useEffect(() => {
+    Promise.resolve().then(() => setHadithPage(1));
+  }, [
+    selectedBookId,
+    selectedSectionNum,
+    hadithQuery,
+    hadithGradeFilter,
+    onlyBookmarkedHadith,
+    fullSearchActive,
+  ]);
+
   // Hydrate bookmarks & 10-Book Hadith Catalog
   useEffect(() => {
     Promise.resolve().then(() => {
@@ -1332,6 +1353,7 @@ function FiqhHadithInner() {
     setFullSearchActive(true);
     setFullSearchLoading(true);
     setSectionError(null);
+    setHadithPage(1);
     try {
       const res = await searchFullHadithBook(
         selectedBook,
@@ -1353,6 +1375,7 @@ function FiqhHadithInner() {
     setFullSearchActive(true);
     setFullSearchLoading(true);
     setSectionError(null);
+    setHadithPage(1);
     try {
       const single = await fetchSingleHadithByNumber(selectedBook, num, catalog);
       setFullSearchResults({
@@ -1405,13 +1428,14 @@ function FiqhHadithInner() {
     1,
     Math.ceil(displayedRemoteHadiths.length / PAGE_SIZE)
   );
+  const safeHadithPage = Math.max(1, Math.min(hadithPage, totalHadithPages));
   const paginatedRemoteHadiths = useMemo(
     () =>
       displayedRemoteHadiths.slice(
-        (hadithPage - 1) * PAGE_SIZE,
-        hadithPage * PAGE_SIZE
+        (safeHadithPage - 1) * PAGE_SIZE,
+        safeHadithPage * PAGE_SIZE
       ),
-    [displayedRemoteHadiths, hadithPage]
+    [displayedRemoteHadiths, safeHadithPage]
   );
 
   const filteredAnthology = useMemo(() => {
@@ -1468,6 +1492,11 @@ function FiqhHadithInner() {
       );
     });
   }, [prayerSearch, posturePhaseFilter, postureRulingFilter]);
+
+  const safeGuidedStepIdx = Math.max(
+    0,
+    Math.min(guidedStepIdx, Math.max(0, filteredPostureSteps.length - 1))
+  );
 
   const filteredBlueprints = useMemo(() => {
     const q = prayerSearch.trim().toLowerCase();
@@ -1666,7 +1695,7 @@ function FiqhHadithInner() {
           {/* Top Bar: Collection Category Filter + Script Toggles */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 max-w-full">
-              <span className="font-medium mr-1 shrink-0" style={{ color: "var(--text-muted)" }}>
+              <span className="font-medium me-1 shrink-0" style={{ color: "var(--text-muted)" }}>
                 {ui.selectCollection}:
               </span>
               {(
@@ -2172,7 +2201,7 @@ function FiqhHadithInner() {
                 )}
 
                 <div
-                  className="max-h-[540px] overflow-y-auto divide-y pr-1"
+                  className="max-h-[540px] overflow-y-auto divide-y pe-1"
                   style={{ borderColor: "var(--border-hairline)" }}
                 >
                   {bookSections.map((sec) => {
@@ -2196,7 +2225,7 @@ function FiqhHadithInner() {
                         }}
                       >
                         <div className="min-w-0 truncate">
-                          <span className="font-bold tabular-nums mr-1.5">{sec.num}.</span>
+                          <span className="font-bold tabular-nums me-1.5">{sec.num}.</span>
                           <span className="font-medium">{sec.title}</span>
                         </div>
                         {sec.first > 0 && (
@@ -2235,8 +2264,8 @@ function FiqhHadithInner() {
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        disabled={hadithPage <= 1}
-                        onClick={() => setHadithPage((p) => Math.max(1, p - 1))}
+                        disabled={safeHadithPage <= 1}
+                        onClick={() => setHadithPage(Math.max(1, safeHadithPage - 1))}
                         className="px-2.5 py-1 rounded-lg border disabled:opacity-35 cursor-pointer inline-flex items-center gap-1"
                         style={{ borderColor: "var(--border-hairline)" }}
                       >
@@ -2244,13 +2273,13 @@ function FiqhHadithInner() {
                         <span>{ui.previous}</span>
                       </button>
                       <span className="tabular-nums font-medium" style={{ color: "var(--text-muted)" }}>
-                        {ui.page} {hadithPage}/{totalHadithPages}
+                        {ui.page} {safeHadithPage}/{totalHadithPages}
                       </span>
                       <button
                         type="button"
-                        disabled={hadithPage >= totalHadithPages}
+                        disabled={safeHadithPage >= totalHadithPages}
                         onClick={() =>
-                          setHadithPage((p) => Math.min(totalHadithPages, p + 1))
+                          setHadithPage(Math.min(totalHadithPages, safeHadithPage + 1))
                         }
                         className="px-2.5 py-1 rounded-lg border disabled:opacity-35 cursor-pointer inline-flex items-center gap-1"
                         style={{ borderColor: "var(--border-hairline)" }}
@@ -2481,7 +2510,7 @@ function FiqhHadithInner() {
                 style={{ borderColor: "var(--border-hairline)" }}
               >
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 mr-0.5" style={{ color: "var(--accent-primary)" }} />
+                  <Users className="w-3.5 h-3.5 me-0.5" style={{ color: "var(--accent-primary)" }} />
                   {(
                     [
                       { id: "both", label: ui.compareBoth },
@@ -2579,8 +2608,8 @@ function FiqhHadithInner() {
                 <div className="flex items-center justify-between bento-card p-3.5 text-xs">
                   <button
                     type="button"
-                    disabled={guidedStepIdx <= 0}
-                    onClick={() => setGuidedStepIdx((i) => Math.max(0, i - 1))}
+                    disabled={safeGuidedStepIdx <= 0}
+                    onClick={() => setGuidedStepIdx(Math.max(0, safeGuidedStepIdx - 1))}
                     className="px-3 py-1.5 rounded-xl border font-semibold disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
                     style={{ borderColor: "var(--border-hairline)" }}
                   >
@@ -2588,15 +2617,14 @@ function FiqhHadithInner() {
                     <span>{ui.previous}</span>
                   </button>
                   <span className="font-bold tabular-nums" style={{ color: "var(--accent-gold)" }}>
-                    {ui.step} {Math.min(guidedStepIdx + 1, filteredPostureSteps.length)} {ui.of}{" "}
-                    {filteredPostureSteps.length}
+                    {ui.step} {safeGuidedStepIdx + 1} {ui.of} {filteredPostureSteps.length}
                   </span>
                   <button
                     type="button"
-                    disabled={guidedStepIdx >= filteredPostureSteps.length - 1}
+                    disabled={safeGuidedStepIdx >= filteredPostureSteps.length - 1}
                     onClick={() =>
-                      setGuidedStepIdx((i) =>
-                        Math.min(filteredPostureSteps.length - 1, i + 1)
+                      setGuidedStepIdx(
+                        Math.min(filteredPostureSteps.length - 1, safeGuidedStepIdx + 1)
                       )
                     }
                     className="btn-primary px-3.5 py-1.5 rounded-xl font-semibold disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
@@ -2608,7 +2636,7 @@ function FiqhHadithInner() {
               )}
 
               {(walkthroughViewMode === "guided"
-                ? filteredPostureSteps.slice(guidedStepIdx, guidedStepIdx + 1)
+                ? filteredPostureSteps.slice(safeGuidedStepIdx, safeGuidedStepIdx + 1)
                 : filteredPostureSteps
               ).map((step) => (
                 <article key={step.id} className="bento-card p-5 sm:p-6 space-y-4">

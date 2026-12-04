@@ -1,3 +1,5 @@
+import { assetUrl } from "@/lib/assets";
+
 export interface ZiyaratHotspot {
   id: string;
   xPct: number;
@@ -63,7 +65,7 @@ export interface AuliyaProfile {
   urduName: string;
   arabicName: string;
   alqab: string[];
-  silsila: "Qadri" | "Chishti" | "Naqshbandi" | "Suhrawardi" | "Razavi";
+  silsila: "Qadri" | "Chishti" | "Naqshbandi" | "Suhrawardi" | "Razavi" | "Junaydi";
   wiladatHijri: string;
   wisalHijri: string;
   ursMonth: number;
@@ -108,19 +110,9 @@ export interface AuliyaProfile {
   status: "Published" | "Scholarly Verification" | "Draft";
 }
 
-/** Resolve public image paths so they work both locally and under GitHub Pages `/auliya-calendar` basePath. */
+/** Resolve public image paths consistently across SSR and client under basePath. */
 export function resolvePublicAssetUrl(src: string): string {
-  if (!src) return src;
-  if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("data:")) {
-    return src;
-  }
-  if (typeof window !== "undefined") {
-    const isGhPagesPath = window.location.pathname.startsWith("/auliya-calendar");
-    if (isGhPagesPath && src.startsWith("/") && !src.startsWith("/auliya-calendar/")) {
-      return `/auliya-calendar${src}`;
-    }
-  }
-  return src;
+  return assetUrl(src);
 }
 
 export const AULIYA_DATA: AuliyaProfile[] = [
@@ -242,7 +234,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         description: "Guided architectural and historical documentary exploring Bab al-Azaj, the Qadiriyyah Library, and the life of Sultan-ul-Auliya.",
         narrationScript: [
           "Welcome to Bab al-Shaykh on the eastern bank of the Tigris in Baghdad—the resting sanctuary of Sayyiduna Shaykh Abdul Qadir al-Jilani.",
-          "Here at the Madrasah of Bab al-Azaj, the Reviver of the Faith delivered the seventy-eight discourses of Futuh al-Ghayb and Al-Fath ar-Rabbani.",
+          "Here at the Madrasah of Bab al-Azaj, the Reviver of the Faith delivered the seventy-eight discourses of Futuh al-Ghayb and the sixty-two public sermons of Al-Fath ar-Rabbani.",
           "Across nine centuries, the Qadiriyyah Library and Langar have served scholars, pilgrims, and the needy without interruption.",
         ],
         chapters: [
@@ -273,7 +265,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
       { generation: 3, name: "Imam Husayn ibn Ali & Hasan al-Basri", title: "Ahl al-Bayt & Tabi'in", era: "61–110 AH" },
       { generation: 4, name: "Habib al-Ajami & Dawud at-Ta'i", title: "Masters of Baghdad & Basra", era: "156–165 AH" },
       { generation: 5, name: "Ma'ruf al-Karkhi & Sari as-Saqati", title: "Pillars of Baghdad", era: "200–253 AH" },
-      { generation: 6, name: "Sayyidat-ut-Ta'ifah Junayd al-Baghdadi", title: "Imam of Sober Tasawwuf", era: "297 AH" },
+      { generation: 6, name: "Sayyid-ut-Ta'ifah Junayd al-Baghdadi", title: "Imam of Sober Tasawwuf", era: "297 AH" },
       { generation: 7, name: "Shaykh Abu Bakr ash-Shibli & Abul Fadl at-Tamimi", title: "Qadri Masters", era: "334–425 AH" },
       { generation: 8, name: "Qadi Abu Sa'id Mubarak al-Mukharrimi", title: "Shaykh of Bab al-Azaj", era: "513 AH" },
       { generation: 9, name: "Ghaus-e-Azam Shaykh Abdul Qadir Jilani", title: "Sultan-ul-Auliya & Imam of Qadriyah", era: "470–561 AH" },
@@ -515,8 +507,8 @@ export const AULIYA_DATA: AuliyaProfile[] = [
       { generation: 1, name: "Sayyiduna Muhammad ﷺ", title: "Khatam-un-Nabiyyin", era: "Prophetic Era" },
       { generation: 2, name: "Sayyiduna Ali ibn Abi Talib (رضي الله عنه)", title: "Amir al-Mu'minin", era: "40 AH" },
       { generation: 3, name: "Khwaja Hasan al-Basri", title: "Crown of the Tabi'in", era: "110 AH" },
-      { generation: 4, name: "Khwaja Abdul Wahid bin Zayd & Fudayl ibn Iyad", title: "Early Masters of Zuhd", era: "177–187 AH" },
-      { generation: 5, name: "Sultan Ibrahim bin Adham al-Balkhi", title: "Renunciant King of Balkh", era: "162 AH" },
+      { generation: 4, name: "Khwaja Abdul Wahid bin Zayd & Sultan Ibrahim bin Adham", title: "Early Masters of Zuhd", era: "162–177 AH" },
+      { generation: 5, name: "Khwaja Fudayl ibn Iyad al-Khorasani", title: "Master of Makkah & Kufa", era: "187 AH" },
       { generation: 6, name: "Khwaja Abu Ishaq Shami Chishti", title: "Founder of the Chishti Title in Chisht", era: "329 AH" },
       { generation: 7, name: "Khwaja Mawdud Chishti & Haji Sharif Zindani", title: "Masters of Chisht", era: "527–612 AH" },
       { generation: 8, name: "Khwaja Usman Harooni", title: "Murshid of Sultan-ul-Hind", era: "617 AH" },
@@ -595,7 +587,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
-    murshidId: "ghaus-e-azam",
+    murshidId: "usman-harooni",
     khulafaNames: [
       "Khwaja Qutbuddin Bakhtiyar Kaki",
       "Shaikh Hamiduddin Suwali Nagauri",
@@ -821,7 +813,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
-    murshidId: "ghaus-e-azam",
+    murshidId: "shah-aale-rasool",
     khulafaNames: [
       "Hujjat-ul-Islam Hamid Raza Khan",
       "Mufti-e-Azam Mustafa Raza Khan",
@@ -846,9 +838,9 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     ursLabel: "Urs Gulbarga Sharif (15–17 Dhu al-Qi'dah)",
     city: "Gulbarga Sharif",
     country: "India",
-    lat: 17.3297,
-    lng: 76.8343,
-    shrineImage: "/images/shrines/ajmer.jpg",
+    lat: 17.3396,
+    lng: 76.8548,
+    shrineImage: "/images/shrines/gulbarga-architectural.svg",
     shortSummary:
       "Great Chishti master of the Deccan and disciple of Khwaja Nasiruddin Chiragh Dehlavi, author of over a hundred works in Arabic, Persian, and Dakhni.",
     fullTazkirah:
@@ -891,12 +883,12 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     gallery: [
       {
         id: "gulbarga-gal-1",
-        title: "Rauza-e-Buzurg Bahmani Sanctuary",
-        caption: "The grand Deccan courtyard and white dome of Dargah Khwaja Banda Nawaz in Gulbarga Sharif.",
+        title: "Rauza-e-Buzurg Bahmani Sanctuary (Architectural Artwork)",
+        caption: "Curated architectural illustration of the two-tiered Bahmani dome and Deccan courtyard of Dargah Khwaja Banda Nawaz in Gulbarga Sharif.",
         architecturalStyle: "Bahmani Deccan Architecture",
         era: "9th Century AH",
-        imageUrl: "/images/shrines/ajmer.jpg",
-        focalPoint: "55% 42%",
+        imageUrl: "/images/shrines/gulbarga-architectural.svg",
+        focalPoint: "50% 45%",
       },
     ],
     videos: [
@@ -970,7 +962,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
-    murshidId: "nizamuddin-auliya",
+    murshidId: "chiragh-dehlavi",
     khulafaNames: ["Sayyid Shah Akbar Husayni", "Sayyid Shah Asghar Husayni"],
     status: "Published",
   },
@@ -991,7 +983,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     country: "India",
     lat: 28.5912,
     lng: 77.2419,
-    shrineImage: "/images/shrines/ajmer.jpg",
+    shrineImage: "/images/shrines/delhi-architectural.svg",
     shortSummary:
       "Sultan-ul-Mashaikh of Delhi, spiritual successor of Baba Farid Ganj Shakar, and mentor to Amir Khusrau and Khwaja Nasiruddin Chiragh.",
     fullTazkirah:
@@ -1035,12 +1027,12 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     gallery: [
       {
         id: "nizam-gal-1",
-        title: "Marble Jali & Fluted Dome of Mahboob-e-Ilahi",
-        caption: "Intricate marble lattice screens (jali) and fluted dome at Dargah Hazrat Nizamuddin Auliya, Delhi.",
+        title: "Fluted Dome & Marble Jali of Mahboob-e-Ilahi (Architectural Artwork)",
+        caption: "Curated architectural illustration of the fluted white marble dome and red sandstone Jama'at Khana complex at Dargah Hazrat Nizamuddin Auliya, Delhi.",
         architecturalStyle: "Sultanate-Mughal Marble Sanctuary",
         era: "8th–10th Century AH",
-        imageUrl: "/images/shrines/ajmer.jpg",
-        focalPoint: "45% 40%",
+        imageUrl: "/images/shrines/delhi-architectural.svg",
+        focalPoint: "50% 45%",
       },
     ],
     videos: [
@@ -1113,7 +1105,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
-    murshidId: "khwaja-moinuddin",
+    murshidId: "baba-farid",
     khulafaNames: [
       "Khwaja Nasiruddin Mahmud Chiragh Dehlavi",
       "Hazrat Amir Khusrau Dehlavi",
@@ -1139,7 +1131,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     country: "India",
     lat: 30.6435,
     lng: 76.3842,
-    shrineImage: "/images/shrines/bareilly.jpg",
+    shrineImage: "/images/shrines/sirhind-architectural.svg",
     shortSummary:
       "Renewer of the Second Islamic Millennium and pillar of the Naqshbandi-Mujaddidi order, author of Maktubat-e-Imam Rabbani.",
     fullTazkirah:
@@ -1182,11 +1174,11 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     gallery: [
       {
         id: "sirhind-gal-1",
-        title: "Rauza Sharif Sanctuary in Sirhind",
-        caption: "The tranquil courtyard and dome of Imam Rabbani Mujaddid Alf Thani at Rauza Sharif, Sirhind.",
+        title: "Rauza Sharif Sanctuary in Sirhind (Architectural Artwork)",
+        caption: "Curated architectural illustration of the white-domed Rauza Sharif sanctuary of Imam Rabbani Mujaddid Alf Thani in Sirhind.",
         architecturalStyle: "Mughal-Naqshbandi Sanctuary",
         era: "11th Century AH",
-        imageUrl: "/images/shrines/bareilly.jpg",
+        imageUrl: "/images/shrines/sirhind-architectural.svg",
         focalPoint: "50% 45%",
       },
     ],
@@ -1277,7 +1269,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
-    murshidId: "ghaus-e-azam",
+    murshidId: "baqi-billah",
     khulafaNames: [
       "Khwaja Muhammad Ma'sum (Urwat-ul-Wuthqa)",
       "Khwaja Muhammad Sa'id (Khazin-ur-Rahmat)",
@@ -1293,7 +1285,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     urduName: "داتا گنج بخش سید علی ہجویری",
     arabicName: "أبو الحسن علي بن عثمان الهجويري",
     alqab: ["Data Ganj Bakhsh", "Ganj Bakhsh Faiz-e-Alam", "Makhdoom-ul-Auliya", "Abul Hasan al-Hujwiri"],
-    silsila: "Qadri",
+    silsila: "Junaydi",
     wiladatHijri: "400 AH (1009 CE)",
     wisalHijri: "20 Safar 465 AH (1072 CE)",
     ursMonth: 2,
@@ -1303,7 +1295,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     country: "Pakistan",
     lat: 31.5763,
     lng: 74.3046,
-    shrineImage: "/images/shrines/baghdad.jpg",
+    shrineImage: "/images/shrines/lahore-architectural.svg",
     shortSummary:
       "Patron saint of Lahore and author of Kashf al-Mahjub, the earliest comprehensive Persian treatise on Sunni Tasawwuf.",
     fullTazkirah:
@@ -1348,12 +1340,12 @@ export const AULIYA_DATA: AuliyaProfile[] = [
     gallery: [
       {
         id: "lahore-gal-1",
-        title: "Data Darbar Sanctuary & Courtyard",
-        caption: "The illuminated sanctuary and grand courtyard of Hazrat Data Ganj Bakhsh Ali Hujwiri in Lahore.",
+        title: "Data Darbar Sanctuary & Courtyard (Architectural Artwork)",
+        caption: "Curated architectural illustration of the white marble dome and minarets of Hazrat Data Ganj Bakhsh Ali Hujwiri in Lahore.",
         architecturalStyle: "Ghaznavid-Mughal Marble Sanctuary",
         era: "5th Century AH",
-        imageUrl: "/images/shrines/baghdad.jpg",
-        focalPoint: "45% 45%",
+        imageUrl: "/images/shrines/lahore-architectural.svg",
+        focalPoint: "50% 45%",
       },
     ],
     videos: [
@@ -1377,7 +1369,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
       { generation: 1, name: "Sayyiduna Muhammad ﷺ", title: "Khatam-un-Nabiyyin", era: "Prophetic Era" },
       { generation: 2, name: "Sayyiduna Ali ibn Abi Talib (رضي الله عنه)", title: "Amir al-Mu'minin", era: "40 AH" },
       { generation: 3, name: "Imam Hasan al-Basri & Dawud at-Ta'i", title: "Early Masters", era: "110–165 AH" },
-      { generation: 4, name: "Sayyidat-ut-Ta'ifah Junayd al-Baghdadi", title: "Imam of Baghdad", era: "297 AH" },
+      { generation: 4, name: "Sayyid-ut-Ta'ifah Junayd al-Baghdadi", title: "Imam of Baghdad", era: "297 AH" },
       { generation: 5, name: "Shaykh Abu Bakr ash-Shibli & Abul Hasan al-Husri", title: "Junaydi Masters", era: "334–371 AH" },
       { generation: 6, name: "Shaykh Abul Fadl Muhammad al-Khuttali", title: "Murshid of Data Ganj Bakhsh", era: "450 AH" },
       { generation: 7, name: "Data Ganj Bakhsh Sayyid Ali Hujwiri", title: "Author of Kashf al-Mahjub & Patron of Lahore", era: "400–465 AH" },
@@ -1431,6 +1423,7 @@ export const AULIYA_DATA: AuliyaProfile[] = [
         ],
       },
     ],
+    murshidId: "junayd-baghdadi",
     khulafaNames: ["Rai Raju (Shaykh Hindi)", "Khwaja Moinuddin Chishti (Faidh-e-Uwaisi at Data Darbar)"],
     status: "Published",
   },

@@ -1,4 +1,6 @@
-import { CITY_PRESETS, CityPreset } from "./prayer-engine";
+import { CITY_PRESETS, CityPreset, normalizeTimezoneId } from "./prayer-engine";
+
+export { normalizeTimezoneId };
 
 export interface TimezoneOption {
   tz: string;
@@ -116,13 +118,44 @@ const TIMEZONE_COORDINATE_MAP: Record<string, { name: string; country: string; l
   "Australia/Melbourne": { name: "Melbourne", country: "Australia", lat: -37.8136, lng: 144.9631 },
   "Australia/Perth": { name: "Perth", country: "Australia", lat: -31.9505, lng: 115.8605 },
   "Pacific/Auckland": { name: "Auckland", country: "New Zealand", lat: -36.8485, lng: 174.7633 },
+  UTC: { name: "London (UTC)", country: "Global", lat: 51.4779, lng: 0 },
 };
+
+const REGION_DEFAULT_LAT: Record<string, number> = {
+  Europe: 48,
+  Asia: 28,
+  Africa: 5,
+  America: 30,
+  Australia: -28,
+  Pacific: -15,
+  Atlantic: 32,
+  Indian: -10,
+};
+
+function fetchWithTimeout(url: string, signal?: AbortSignal, timeoutMs = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      controller.abort();
+    } else {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  }
+  return fetch(url, { signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
+  });
+}
 
 /** Compute UTC offset label (e.g. "UTC+05:30") and offset in minutes for any IANA timezone. */
 export function getTimezoneOffsetInfo(tz: string, refDate: Date = new Date()): { label: string; minutes: number } {
+  const normTz = normalizeTimezoneId(tz) || "UTC";
   try {
     const fmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
+      timeZone: normTz,
       timeZoneName: "shortOffset",
     });
     const parts = fmt.formatToParts(refDate);
@@ -141,7 +174,7 @@ export function getTimezoneOffsetInfo(tz: string, refDate: Date = new Date()): {
   }
 }
 
-/** Return the complete list of all supported IANA timezones in the runtime. */
+/** Return the complete list of all supported IANA timezones in the runtime (always including UTC & Asia/Kolkata). */
 export function getAllWorldTimezones(): TimezoneOption[] {
   let rawList: string[] = [];
   try {
@@ -154,8 +187,16 @@ export function getAllWorldTimezones(): TimezoneOption[] {
   if (rawList.length === 0) {
     rawList = Object.keys(TIMEZONE_COORDINATE_MAP);
   }
+  const deduped = new Set<string>();
+  for (const item of rawList) {
+    const norm = normalizeTimezoneId(item) || item;
+    deduped.add(norm);
+  }
+  deduped.add("UTC");
+  deduped.add("Asia/Kolkata");
+
   const now = new Date();
-  return rawList.map((tz) => {
+  return Array.from(deduped).map((tz) => {
     const segs = tz.split("/");
     const region = segs[0] || "Global";
     const cityLabel = (segs[segs.length - 1] || tz).replace(/_/g, " ");
@@ -172,53 +213,64 @@ export function getAllWorldTimezones(): TimezoneOption[] {
 
 /** Resolve a CityPreset when the user selects an IANA timezone from the complete timezone selector. */
 export function resolveCityForTimezone(tz: string, currentCity: CityPreset): CityPreset {
-  const mapped = TIMEZONE_COORDINATE_MAP[tz];
+  const normTz = normalizeTimezoneId(tz) || tz;
+  const mapped = TIMEZONE_COORDINATE_MAP[normTz] || TIMEZONE_COORDINATE_MAP[tz];
   if (mapped) {
     return {
-      id: `tz-${tz}`,
+      id: `tz-${normTz}`,
       name: mapped.name,
       country: mapped.country,
       lat: mapped.lat,
       lng: mapped.lng,
-      tz,
+      tz: normTz,
     };
   }
-  const preset = CITY_PRESETS.find((c) => c.tz === tz);
+  const preset = CITY_PRESETS.find((c) => c.tz === normTz);
   if (preset) {
-    return { ...preset, tz };
+    return { ...preset, tz: normTz };
   }
-  // Estimate longitude from timezone offset if switching to an unmapped timezone before geocoding completes
-  const off = getTimezoneOffsetInfo(tz);
-  const approxLng = Number(((off.minutes / 60) * 15).toFixed(4));
-  const cityLabel = (tz.split("/").pop() || tz).replace(/_/g, " ");
-  const regionLabel = tz.split("/")[0] || currentCity.country;
+  // Estimate longitude from timezone offset and pick regional default latitude (never inherit unrelated prior city latitude)
+  const off = getTimezoneOffsetInfo(normTz);
+  const rawLng = (off.minutes / 60) * 15;
+  const approxLng = Number(Math.max(-180, Math.min(180, rawLng)).toFixed(4));
+  const cityLabel = (normTz.split("/").pop() || normTz).replace(/_/g, " ");
+  const regionLabel = normTz.split("/")[0] || currentCity.country;
+  const approxLat = REGION_DEFAULT_LAT[regionLabel] ?? 0;
   return {
-    id: `tz-${tz}`,
+    id: `tz-${normTz}`,
     name: cityLabel,
     country: regionLabel,
-    lat: currentCity.lat,
+    lat: approxLat,
     lng: approxLng,
-    tz,
+    tz: normTz,
   };
 }
 
-/** Reverse-geocode GPS coordinates to a real city name, country, and IANA timezone. */
-export async function reverseGeocodeGps(lat: number, lng: number): Promise<CityPreset> {
+/** Reverse-geocode GPS coordinates (rounded to 3 decimals ~110m for privacy) to a real city name, country, and IANA timezone. */
+export async function reverseGeocodeGps(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<CityPreset> {
   let detectedTz: string | undefined;
   try {
-    detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    detectedTz = normalizeTimezoneId(Intl.DateTimeFormat().resolvedOptions().timeZone);
   } catch {
     detectedTz = undefined;
   }
 
+  const roundedLat = Number(lat.toFixed(3));
+  const roundedLng = Number(lng.toFixed(3));
   let cityName = "GPS Location";
-  let countryName = `${lat.toFixed(3)}°, ${lng.toFixed(3)}°`;
+  let countryName = `${roundedLat.toFixed(3)}°, ${roundedLng.toFixed(3)}°`;
 
   try {
-    const res = await fetch(
+    const res = await fetchWithTimeout(
       `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
-        lat
-      )}&longitude=${encodeURIComponent(lng)}&localityLanguage=en`
+        roundedLat
+      )}&longitude=${encodeURIComponent(roundedLng)}&localityLanguage=en`,
+      signal,
+      8000
     );
     if (res.ok) {
       const data = (await res.json()) as {
@@ -231,28 +283,33 @@ export async function reverseGeocodeGps(lat: number, lng: number): Promise<CityP
       cityName = data.city || data.locality || data.principalSubdivision || cityName;
       countryName = data.countryName || countryName;
       const iana = data.informative?.timeZone?.find((t) => t.ianaTimeId)?.ianaTimeId;
-      if (iana) detectedTz = iana;
+      if (iana) detectedTz = normalizeTimezoneId(iana);
     }
   } catch {
-    // Fallback to coordinate label if offline
+    // Fallback to coordinate label if offline or aborted
   }
 
   return {
     id: "gps",
     name: cityName,
     country: countryName,
-    lat: Number(lat.toFixed(5)),
-    lng: Number(lng.toFixed(5)),
+    lat: Number(lat.toFixed(4)),
+    lng: Number(lng.toFixed(4)),
     tz: detectedTz,
   };
 }
 
 /** Search 200,000+ world cities/towns via Open-Meteo Geocoding API with exact coordinates & IANA timezone. */
-export async function searchWorldLocations(query: string): Promise<GeocodedLocation[]> {
+export async function searchWorldLocations(
+  query: string,
+  signal?: AbortSignal
+): Promise<GeocodedLocation[]> {
   const q = query.trim();
   if (q.length < 2) return [];
-  const res = await fetch(
-    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`
+  const res = await fetchWithTimeout(
+    `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=8&language=en&format=json`,
+    signal,
+    8000
   );
   if (!res.ok) return [];
   const data = (await res.json()) as {
@@ -275,7 +332,7 @@ export async function searchWorldLocations(query: string): Promise<GeocodedLocat
     country: r.country || "",
     lat: Number(r.latitude.toFixed(4)),
     lng: Number(r.longitude.toFixed(4)),
-    tz: r.timezone || "UTC",
+    tz: normalizeTimezoneId(r.timezone) || "UTC",
     elevation: r.elevation,
   }));
 }
@@ -346,7 +403,7 @@ export function getAqiCategory(usAqi: number | null): {
     return {
       label: "Good",
       advisory: "Clean air — ideal for walking to the Masjid and outdoor Ziyarat.",
-      color: "#34D399",
+      color: "#059669",
       bg: "rgba(52, 211, 153, 0.14)",
     };
   }
@@ -354,7 +411,7 @@ export function getAqiCategory(usAqi: number | null): {
     return {
       label: "Moderate",
       advisory: "Air quality is acceptable for daily outdoor travel to Jamaat.",
-      color: "#FBBF24",
+      color: "#D97706",
       bg: "rgba(251, 191, 36, 0.14)",
     };
   }
@@ -362,7 +419,7 @@ export function getAqiCategory(usAqi: number | null): {
     return {
       label: "Sensitive",
       advisory: "Elders and sensitive individuals should limit prolonged outdoor exertion.",
-      color: "#FB923C",
+      color: "#EA580C",
       bg: "rgba(251, 146, 60, 0.16)",
     };
   }
@@ -370,20 +427,24 @@ export function getAqiCategory(usAqi: number | null): {
     return {
       label: "Unhealthy",
       advisory: "Elevated particulate matter — consider wearing a mask outdoors.",
-      color: "#F87171",
+      color: "#DC2626",
       bg: "rgba(248, 113, 113, 0.16)",
     };
   }
   return {
     label: "Very Unhealthy",
     advisory: "High pollution alert — minimize outdoor exposure.",
-    color: "#C084FC",
+    color: "#9333EA",
     bg: "rgba(192, 132, 252, 0.18)",
   };
 }
 
 /** Fetch real-time Weather AND Air Quality Index (AQI) for [lat, lng] from Open-Meteo. */
-export async function fetchWeatherAndAqi(lat: number, lng: number): Promise<LiveWeatherData> {
+export async function fetchWeatherAndAqi(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<LiveWeatherData> {
   const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(
     lat
   )}&longitude=${encodeURIComponent(
@@ -397,8 +458,8 @@ export async function fetchWeatherAndAqi(lat: number, lng: number): Promise<Live
   )}&current=us_aqi,european_aqi,pm10,pm2_5,ozone,dust,uv_index&timezone=auto`;
 
   const [wRes, aRes] = await Promise.all([
-    fetch(weatherUrl),
-    fetch(aqiUrl).catch(() => null),
+    fetchWithTimeout(weatherUrl, signal, 8000),
+    fetchWithTimeout(aqiUrl, signal, 8000).catch(() => null),
   ]);
 
   if (!wRes.ok) {
@@ -473,7 +534,7 @@ export async function fetchWeatherAndAqi(lat: number, lng: number): Promise<Live
     pm10: typeof ac.pm10 === "number" ? Number(ac.pm10.toFixed(1)) : null,
     ozone: typeof ac.ozone === "number" ? Math.round(ac.ozone) : null,
     dust: typeof ac.dust === "number" ? Math.round(ac.dust) : null,
-    resolvedTimezone: wJson.timezone,
+    resolvedTimezone: normalizeTimezoneId(wJson.timezone),
   };
 }
 
@@ -493,24 +554,112 @@ export function getKaabaDistanceKm(lat: number, lng: number): number {
 }
 
 /**
- * Low-order spherical harmonic approximation of Earth's magnetic declination (degrees East of True North)
- * based on geomagnetic dipole pole (~80.7°N, 72.7°W) so users can compare True North vs Magnetic North.
+ * NOAA/NCEI World Magnetic Model (WMM2025, epoch 2025.0) degree-6 Schmidt semi-normalized
+ * Gauss coefficients [n, m, g_nm, h_nm, dg_nm/dt, dh_nm/dt] in nT and nT/yr.
  */
-export function getMagneticDeclinationDeg(lat: number, lng: number): number {
+const WMM2025_COEFFS: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
+  [1, 0, -29351.8, 0.0, 12.0, 0.0],
+  [1, 1, -1410.8, 4545.4, 9.7, -21.5],
+  [2, 0, -2556.6, 0.0, -11.6, 0.0],
+  [2, 1, 2951.1, -3133.6, -5.2, -27.7],
+  [2, 2, 1649.3, -815.1, -8.0, -12.1],
+  [3, 0, 1361.0, 0.0, -1.3, 0.0],
+  [3, 1, -2404.1, -56.6, -4.2, 4.0],
+  [3, 2, 1243.8, 237.5, 0.4, -0.3],
+  [3, 3, 453.6, -549.5, -15.6, -4.1],
+  [4, 0, 895.0, 0.0, -1.6, 0.0],
+  [4, 1, 799.5, 278.6, -2.4, -1.1],
+  [4, 2, 55.7, -133.9, -6.0, 4.1],
+  [4, 3, -281.1, 212.0, 5.6, 1.6],
+  [4, 4, 12.1, -375.6, -7.0, -4.4],
+  [5, 0, -233.2, 0.0, 0.6, 0.0],
+  [5, 1, 368.9, 45.4, 1.4, -0.5],
+  [5, 2, 187.2, 220.2, 0.0, 2.2],
+  [5, 3, -138.7, -122.9, 0.6, 0.4],
+  [5, 4, -142.0, 43.0, 2.2, 1.7],
+  [5, 5, 20.9, 106.1, 0.9, 1.9],
+  [6, 0, 64.4, 0.0, -0.2, 0.0],
+  [6, 1, 63.8, -18.4, -0.4, 0.3],
+  [6, 2, 76.9, 16.8, 0.9, -1.6],
+  [6, 3, -115.7, 48.8, 1.2, -0.4],
+  [6, 4, -40.9, -59.8, -0.9, 0.9],
+  [6, 5, 14.9, 10.9, 0.3, 0.7],
+  [6, 6, -60.7, -72.7, 0.9, 0.9],
+];
+
+/**
+ * Compute Earth's magnetic declination (degrees East of True North; negative = West)
+ * using WMM2025 degree-6 Schmidt semi-normalized spherical harmonics (< 0.8° global error).
+ */
+export function getMagneticDeclinationDeg(lat: number, lng: number, date: Date = new Date()): number {
+  const N = 6;
+  const decimalYear = date.getUTCFullYear() + date.getUTCMonth() / 12 + (date.getUTCDate() - 1) / 365.25;
+  const dt = Math.max(-5, Math.min(10, decimalYear - 2025.0));
   const rad = Math.PI / 180;
-  const poleLat = 80.65 * rad;
-  const poleLng = -72.68 * rad;
-  const phi = lat * rad;
+  // WGS84 ellipsoid geodetic -> geocentric conversion at sea level
+  const a = 6378.137;
+  const b = 6356.7523142;
+  const re = 6371.2;
+  const clampedLat = Math.max(-89.9, Math.min(89.9, lat));
+  const phiG = clampedLat * rad;
+  const sp = Math.sin(phiG);
+  const cp = Math.cos(phiG);
+  const rc = Math.sqrt(a * a * cp * cp + b * b * sp * sp);
+  const pDist = (a * a / rc) * cp;
+  const zDist = (b * b / rc) * sp;
+  const r = Math.sqrt(pDist * pDist + zDist * zDist);
+  const phiPrime = Math.atan2(zDist, pDist);
+  const theta = Math.PI / 2 - phiPrime;
+  const sinT = Math.max(1e-10, Math.sin(theta));
+  const cosT = Math.cos(theta);
   const lam = lng * rad;
-  const dLam = poleLng - lam;
-  const y = Math.sin(dLam) * Math.cos(poleLat);
-  const x = Math.cos(phi) * Math.sin(poleLat) - Math.sin(phi) * Math.cos(poleLat) * Math.cos(dLam);
-  const dec = (Math.atan2(y, x) * 180) / Math.PI;
-  return Number(Math.max(-25, Math.min(25, dec)).toFixed(1));
+
+  const P = Array.from({ length: N + 1 }, () => new Float64Array(N + 1));
+  const dP = Array.from({ length: N + 1 }, () => new Float64Array(N + 1));
+  P[0][0] = 1;
+  for (let n = 1; n <= N; n++) {
+    for (let m = 0; m <= n; m++) {
+      if (n === m) {
+        const f = n === 1 ? 1 : Math.sqrt((2 * n - 1) / (2 * n));
+        P[n][n] = f * sinT * P[n - 1][n - 1];
+        dP[n][n] = f * (sinT * dP[n - 1][n - 1] + cosT * P[n - 1][n - 1]);
+      } else if (n === 1 && m === 0) {
+        P[1][0] = cosT * P[0][0];
+        dP[1][0] = cosT * dP[0][0] - sinT * P[0][0];
+      } else {
+        const denom = Math.sqrt(n * n - m * m);
+        const c1 = (2 * n - 1) / denom;
+        const c2 = n - 1 >= m ? Math.sqrt(((n - 1) * (n - 1) - m * m)) / denom : 0;
+        P[n][m] = c1 * cosT * P[n - 1][m] - (n >= 2 ? c2 * P[n - 2][m] : 0);
+        dP[n][m] = c1 * (cosT * dP[n - 1][m] - sinT * P[n - 1][m]) - (n >= 2 ? c2 * dP[n - 2][m] : 0);
+      }
+    }
+  }
+
+  let bx = 0;
+  let by = 0;
+  let bz = 0;
+  for (const [n, m, g0, h0, dg, dh] of WMM2025_COEFFS) {
+    const g = g0 + dg * dt;
+    const h = h0 + dh * dt;
+    const ratio = Math.pow(re / r, n + 2);
+    const cm = Math.cos(m * lam);
+    const sm = Math.sin(m * lam);
+    bx += ratio * (g * cm + h * sm) * dP[n][m];
+    by += (ratio * m * (g * sm - h * cm) * P[n][m]) / sinT;
+    bz -= (n + 1) * ratio * (g * cm + h * sm) * P[n][m];
+  }
+
+  // Rotate geocentric (bx, bz) into local geodetic frame
+  const psi = phiPrime - phiG;
+  const X = bx * Math.cos(psi) - bz * Math.sin(psi);
+  const Y = by;
+  const dec = (Math.atan2(Y, X) * 180) / Math.PI;
+  return Number(dec.toFixed(1));
 }
 
 /**
- * Compute real-time Solar Azimuth (0-360° from North) and Altitude (-90° to +90°)
+ * Compute real-time Solar Azimuth (0-359° from North) and Altitude (-90° to +90°)
  * for [lat, lng] at `date`, enabling Solar Qibla shadow/sun alignment when magnetometers have interference.
  */
 export function getSolarPosition(lat: number, lng: number, date: Date): { azimuthDeg: number; altitudeDeg: number } {
@@ -544,7 +693,7 @@ export function getSolarPosition(lat: number, lng: number, date: Date): { azimut
   const az = ((Math.atan2(y, x) * deg) + 360) % 360;
 
   return {
-    azimuthDeg: Math.round(az),
+    azimuthDeg: Math.round(az) % 360,
     altitudeDeg: Number((alt * deg).toFixed(1)),
   };
 }

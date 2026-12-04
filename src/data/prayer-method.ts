@@ -305,7 +305,7 @@ export const SALAH_POSTURE_STEPS: SalahPostureStep[] = [
       urdu: "اللہ سب سے بڑا ہے۔",
     },
     fiqhTip:
-      "Do NOT elongate the 'A' of Allah ('Aaaallahu') or the 'ba' of Akbar ('Akbaaaar') — elongating either changes the Arabic into an interrogative or plural noun and invalidates Salah in Hanafi Fiqh! Fold the hands immediately upon completing 'Akbar' without dropping them to the sides first.",
+      "In Hanafi classification, Takbir-e-Tahrima is a Fard standing at the threshold as the 6th Shart closely joined to the 6 inner Arkan. Do NOT elongate the 'A' of Allah ('Aaaallahu') or the 'ba' of Akbar ('Akbaaaar') — elongating either changes the Arabic into an interrogative or plural noun and invalidates Salah in Hanafi Fiqh! Fold the hands immediately upon completing 'Akbar' without dropping them to the sides first.",
   },
   {
     stepNumber: 3,
@@ -694,7 +694,7 @@ export const SPECIAL_PRAYER_BLUEPRINTS: SpecialPrayerBlueprint[] = [
       "Dhuhr: 4 Sunnah + 4 Fard + 2 Sunnah + 2 Nafl | Asr: 4 Sunnah Ghayr Mu'akkadah + 4 Fard | Isha: 4 Sunnah Ghayr Mu'akkadah + 4 Fard + 2 Sunnah + 2 Nafl + 3 Witr + 2 Nafl",
     ruling: "Fard 'Ayn (4 Rak'ahs Fard in Residence; shortened to 2 Rak'ahs Qasr for Shar'i Musafir)",
     timeWindow:
-      "Dhuhr: Post-Zawal until Mithlayn (2x shadow + zenith shadow). Asr: From Mithlayn until Sunset (delaying into sunset yellowing without excuse is Makruh Tahrimi). Isha: After disappearance of Shafaq Abyad (white twilight, Imams' Sahibayn vs Abu Hanifah) until Subh Sadiq (first 1/3 night Mustahabb, past midnight Makruh).",
+      "Dhuhr: Post-Zawal until Mithlayn (2x shadow + zenith shadow). Asr: From Mithlayn until Sunset (delaying into sunset yellowing without excuse is Makruh Tahrimi). Isha: After disappearance of Shafaq Abyad (white twilight, Imam Abu Hanifah's primary view; Sahibayn hold Shafaq Ahmar, red twilight) until Subh Sadiq (first 1/3 night Mustahabb, past midnight Makruh).",
     overview:
       "In all 4-Rak'at Fard prayers, Surah Damima is recited ONLY in the first two Rak'ahs, Qa'dah Ula ends strictly at 'abduhu wa rasuluh', and ONLY Surah Al-Fatihah (without any added Surah) is recited silently in the 3rd and 4th Rak'ahs.",
     rakatByRakat: [
@@ -1143,7 +1143,7 @@ export const SALAH_ARCHITECTURE_MATRIX: SalahRulingItem[] = [
     detail:
       "Those in Makkah seeing the Ka'bah must face its exact structure ('Ayn al-Ka'bah); everyone distant must face its direction (Jihat al-Ka'bah, within the 45° arc to left/right so the chest remains aligned toward Qibla), except when legitimately excused (fear of enemy/beast or praying Nafl riding outside city limits).",
     consequenceIfMissed:
-      "Salah is INVALID if prayed facing away from Qibla without valid Shar'i investigation (Taharrri); turning the chest away mid-prayer nullifies Salah.",
+      "Salah is INVALID if prayed facing away from Qibla without valid Shar'i investigation (Taharri); turning the chest away mid-prayer nullifies Salah.",
   },
   {
     id: "shart-4-waqt",

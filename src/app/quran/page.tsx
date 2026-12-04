@@ -27,16 +27,19 @@ import {
   AlignJustify,
   SkipBack,
   SkipForward,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { useApp } from "@/lib/store";
 import { assetUrl } from "@/lib/assets";
+import { sha256Hex } from "@/lib/crypto-integrity";
 import { LangCode, t, tp } from "@/lib/i18n";
 import {
   HANAFI_SAJDA_ITEMS,
   HANAFI_SAJDA_REFS,
   JUZ_LIST,
   QURAN_AYAHS,
+  QURAN_RECITERS,
   QuranAyah,
   SURAH_LIST,
   getEveryAyahUrl,
@@ -79,6 +82,7 @@ interface DisplayAyah {
   hizbQuarter: number;
   arabicIndoPak: string;
   arabicUthmani: string;
+  hasCuratedIndoPak: boolean;
   transliteration: string;
   kanzulImanUrdu: string;
   kanzulImanEnglish: string;
@@ -768,37 +772,45 @@ function parseRef(ref: string): { surahNum: number; ayahNum: number } {
 
 function stripLeadingBismillah(text: string, surahNum: number, ayahNum: number): string {
   if (surahNum === 1 || surahNum === 9 || ayahNum !== 1) return text;
-  const stripped = text.replace(/^بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\s*/, "");
+  const stripped = text.replace(
+    /^ب[\u0650\u0651]*سْمِ\s+ٱلل[\u064E\u0651]+هِ\s+ٱلر[\u064E\u0651]+حْمَـ?ٰنِ\s+ٱلر[\u064E\u0651]+حِيمِ\s*/,
+    ""
+  );
   return stripped.length > 0 ? stripped : text;
 }
 
+/**
+ * Word-safe Tajweed highlighting: splits strictly on whitespace or the non-joining
+ * Sajda symbol (۩) so Arabic cursive letter joining and ligatures are NEVER broken.
+ */
 function renderTajweedArabic(text: string, enabled: boolean): React.ReactNode {
   if (!enabled) return text;
-  const parts = text.split(/(۩|[\u0622\u0670\u0653]|[^\s]\u0651[^\s]?)/g);
-  return parts.map((part, i) => {
-    if (!part) return null;
-    if (part === "۩") {
+  const tokens = text.split(/(\s+|۩)/g);
+  return tokens.map((token, i) => {
+    if (!token) return null;
+    if (/^\s+$/.test(token)) return <React.Fragment key={i}>{token}</React.Fragment>;
+    if (token === "۩") {
       return (
         <span key={i} className="font-bold mx-1" style={{ color: "var(--accent-gold)" }}>
-          {part}
+          {token}
         </span>
       );
     }
-    if (/[\u0622\u0670\u0653]/.test(part)) {
+    if (/[\u0622\u0670\u0653]/.test(token)) {
       return (
         <span key={i} style={{ color: "var(--accent-primary)" }}>
-          {part}
+          {token}
         </span>
       );
     }
-    if (/\u0651/.test(part)) {
+    if (/\u0651/.test(token)) {
       return (
         <span key={i} style={{ color: "var(--accent-secondary)" }}>
-          {part}
+          {token}
         </span>
       );
     }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
+    return <React.Fragment key={i}>{token}</React.Fragment>;
   });
 }
 
@@ -822,6 +834,7 @@ function hydrateDisplayAyah(s: CompactSurah, ay: CompactAyah): DisplayAyah {
     hizbQuarter: ay.h,
     arabicIndoPak: curated?.arabicIndoPak ?? cleanArabic,
     arabicUthmani: cleanArabic,
+    hasCuratedIndoPak: Boolean(curated),
     transliteration: curated?.transliteration ?? "",
     kanzulImanUrdu: ay.u || curated?.kanzulImanUrdu || "",
     kanzulImanEnglish: ay.e || curated?.kanzulImanEnglish || "",
@@ -859,10 +872,13 @@ function QuranReaderContent() {
     [initialSurahNum]
   );
 
-  // Full 6,236-ayah dataset state
+  // Full 6,236-ayah dataset state + cryptographic SHA-256 verification status
   const [quranData, setQuranData] = useState<CompactSurah[] | null>(null);
   const [loadingCorpus, setLoadingCorpus] = useState(true);
   const [corpusError, setCorpusError] = useState(false);
+  const [corpusIntegrity, setCorpusIntegrity] = useState<
+    "verifying" | "verified" | "mismatch" | "unverified"
+  >("verifying");
 
   // View State: Surah View, 604p Mushaf, or Highlights / Sajda
   const [viewMode, setViewMode] = useState<"surah" | "mushaf" | "highlights">("surah");
@@ -881,7 +897,7 @@ function QuranReaderContent() {
   const [ayahFilter, setAyahFilter] = useState("");
 
   // Reading & Translation Preferences (auto-adapting to active `lang`)
-  const [scriptMode, setScriptMode] = useState<"indopak" | "uthmani">("indopak");
+  const [scriptMode, setScriptMode] = useState<"indopak" | "uthmani">("uthmani");
   const [showTranslit, setShowTranslit] = useState(true);
   const [tajweedColor, setTajweedColor] = useState(false);
   const [openTafsirId, setOpenTafsirId] = useState<string | null>(null);
@@ -889,6 +905,7 @@ function QuranReaderContent() {
   const [arShowTranslation, setArShowTranslation] = useState(false);
 
   // Audio state
+  const [reciterId, setReciterId] = useState<string>(QURAN_RECITERS[0].id);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [audioLoadingId, setAudioLoadingId] = useState<string | null>(null);
   const [audioError, setAudioError] = useState(false);
@@ -899,6 +916,9 @@ function QuranReaderContent() {
 
   const [touchStartX, setTouchStartX] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playSeqRef = useRef<number>(0);
+  const copyTimerRef = useRef<number | null>(null);
+  const handledAyahQueryRef = useRef<string | null>(null);
 
   const primaryTranslationMode = useMemo<"ur" | "hi" | "ro_ur" | "ar" | "en">(() => {
     if (lang === "ur" || lang === "fa") return "ur";
@@ -908,8 +928,9 @@ function QuranReaderContent() {
     return "en";
   }, [lang]);
 
-  // Support URL query params (?surah=X&page=Y) cleanly inside microtask
+  // Support URL query params (?surah=X&ayah=Y&page=Z) cleanly inside microtask
   const surahQueryParam = searchParams.get("surah");
+  const ayahQueryParam = searchParams.get("ayah");
   const pageQueryParam = searchParams.get("page");
   useEffect(() => {
     const sParam = Number(surahQueryParam);
@@ -935,19 +956,37 @@ function QuranReaderContent() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(assetUrl("/data/quran-complete.json"))
-      .then((res) => {
+    Promise.all([
+      fetch(assetUrl("/data/quran-complete.json")).then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((json: { surahs: CompactSurah[] }) => {
+        return res.text();
+      }),
+      fetch(assetUrl("/data/sacred-checksums.json"))
+        .then((res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ])
+      .then(async ([rawText, checksums]) => {
         if (cancelled) return;
+        const json = JSON.parse(rawText) as { surahs: CompactSurah[] };
         setQuranData(json.surahs);
         setLoadingCorpus(false);
+
+        const expectedHash =
+          checksums?.files?.["data/quran-complete.json"]?.sha256 ||
+          checksums?.["quran-complete.json"];
+        if (typeof expectedHash === "string" && expectedHash.length === 64) {
+          const actualHash = await sha256Hex(rawText);
+          if (!cancelled) {
+            setCorpusIntegrity(actualHash === expectedHash ? "verified" : "mismatch");
+          }
+        } else if (!cancelled) {
+          setCorpusIntegrity("unverified");
+        }
       })
       .catch(() => {
         if (cancelled) return;
         setCorpusError(true);
+        setCorpusIntegrity("unverified");
         setLoadingCorpus(false);
       });
     return () => {
@@ -978,6 +1017,43 @@ function QuranReaderContent() {
     return { pagesMap: pMap, surahMap: sMap, ayahByRef: rMap };
   }, [quranData]);
 
+  // Deep-link directly to ?ayah= (supports ?surah=2&ayah=255 or ?ayah=2:255) once corpus loads
+  useEffect(() => {
+    if (!ayahQueryParam || ayahByRef.size === 0) return;
+    const key = `${surahQueryParam || ""}|${ayahQueryParam}`;
+    if (handledAyahQueryRef.current === key) return;
+
+    let resolvedRef: string | null = null;
+    if (ayahQueryParam.includes(":")) {
+      const parsed = parseRef(ayahQueryParam);
+      resolvedRef = `${parsed.surahNum}:${parsed.ayahNum}`;
+    } else {
+      const sNum = Number(surahQueryParam) || selectedSurah;
+      const aNum = parseInt(ayahQueryParam, 10);
+      if (Number.isFinite(sNum) && Number.isFinite(aNum) && aNum >= 1) {
+        resolvedRef = `${sNum}:${aNum}`;
+      }
+    }
+
+    if (!resolvedRef) return;
+    const target = ayahByRef.get(resolvedRef);
+    if (!target) return;
+
+    handledAyahQueryRef.current = key;
+    Promise.resolve().then(() => {
+      setSelectedSurah(target.surahNum);
+      setSelectedAyahId(target.id);
+      setCurrentPage(target.page);
+      setPageInput(String(target.page));
+      requestAnimationFrame(() => {
+        document.getElementById(`ayah-${target.id}`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      });
+    });
+  }, [ayahQueryParam, surahQueryParam, ayahByRef, selectedSurah]);
+
   const clampedPage = Math.max(1, Math.min(TOTAL_MUSHAF_PAGES, currentPage));
   const currentPageAyahs = useMemo(() => pagesMap.get(clampedPage) ?? [], [pagesMap, clampedPage]);
 
@@ -1004,6 +1080,7 @@ function QuranReaderContent() {
           hizbQuarter: 1,
           arabicIndoPak: a.arabicIndoPak,
           arabicUthmani: a.arabicUthmani,
+          hasCuratedIndoPak: true,
           transliteration: a.transliteration,
           kanzulImanUrdu: a.kanzulImanUrdu,
           kanzulImanEnglish: a.kanzulImanEnglish,
@@ -1059,22 +1136,37 @@ function QuranReaderContent() {
     audioRef.current.loop = loopAyah;
   }, [playbackRate, loopAyah]);
 
-  const sleepActive = sleepSecondsLeft !== null;
+  // Pure sleep timer countdown — side effects handled separately below (React 19 strict-mode safe)
+  const sleepActive = sleepSecondsLeft !== null && sleepSecondsLeft > 0;
   useEffect(() => {
     if (!sleepActive) return;
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       setSleepSecondsLeft((prev) => {
         if (prev === null) return null;
-        if (prev <= 1) {
-          audioRef.current?.pause();
-          setPlayingId(null);
-          return null;
-        }
-        return prev - 1;
+        return Math.max(0, prev - 1);
       });
     }, 1000);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, [sleepActive]);
+
+  useEffect(() => {
+    if (sleepSecondsLeft !== 0) return;
+    playSeqRef.current += 1;
+    audioRef.current?.pause();
+    Promise.resolve().then(() => {
+      setPlayingId(null);
+      setAudioLoadingId(null);
+      setSleepSecondsLeft(null);
+    });
+  }, [sleepSecondsLeft]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const goToPage = useCallback(
     (page: number) => {
@@ -1132,18 +1224,23 @@ function QuranReaderContent() {
   const playAyah = useCallback(
     (ayah: DisplayAyah) => {
       if (!audioRef.current) return;
+      const seq = ++playSeqRef.current;
       setAudioError(false);
       setAudioLoadingId(ayah.id);
       setSelectedAyahId(ayah.id);
-      audioRef.current.src = ayah.audioUrl;
+      audioRef.current.src = getEveryAyahUrl(ayah.surahNum, ayah.ayahNum, reciterId);
       audioRef.current.playbackRate = playbackRate;
       audioRef.current.loop = loopAyah;
       audioRef.current
         .play()
         .then(() => {
-          setAudioLoadingId(null);
+          if (playSeqRef.current === seq) {
+            setAudioLoadingId(null);
+          }
         })
-        .catch(() => {
+        .catch((err: unknown) => {
+          if (playSeqRef.current !== seq) return;
+          if (err instanceof DOMException && err.name === "AbortError") return;
           setAudioLoadingId(null);
           setPlayingId(null);
           setAudioError(true);
@@ -1151,11 +1248,12 @@ function QuranReaderContent() {
       setPlayingId(ayah.id);
       logQuranAyah(ayah.id);
     },
-    [playbackRate, loopAyah, logQuranAyah]
+    [playbackRate, loopAyah, logQuranAyah, reciterId]
   );
 
   const togglePlay = (ayah: DisplayAyah) => {
     if (playingId === ayah.id) {
+      playSeqRef.current += 1;
       audioRef.current?.pause();
       setPlayingId(null);
       setAudioLoadingId(null);
@@ -1168,6 +1266,7 @@ function QuranReaderContent() {
     const firstTarget = activeListAyahs[0] || inspectedAyah;
     if (!firstTarget) return;
     if (playingId) {
+      playSeqRef.current += 1;
       audioRef.current?.pause();
       setPlayingId(null);
       setAudioLoadingId(null);
@@ -1198,7 +1297,13 @@ function QuranReaderContent() {
       navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedId(ayah.id);
-    setTimeout(() => setCopiedId(null), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedId(null);
+      copyTimerRef.current = null;
+    }, 1800);
   };
 
   const handleShareAyah = (ayah: DisplayAyah) => {
@@ -1948,126 +2053,176 @@ function QuranReaderContent() {
 
         {/* Collapsible Reading & Audio Settings Drawer */}
         {settingsOpen && (
-          <div className="bento-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setScriptMode(scriptMode === "indopak" ? "uthmani" : "indopak")}
-                className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
-                style={{ borderColor: "var(--border-hairline)", backgroundColor: "var(--bg-muted)" }}
-              >
-                {ui.script}: {scriptMode === "indopak" ? ui.indoPak : ui.uthmani}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTajweedColor(!tajweedColor)}
-                className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
-                style={{
-                  borderColor: tajweedColor ? "var(--accent-primary)" : "var(--border-hairline)",
-                  backgroundColor: tajweedColor ? "var(--accent-soft)" : "transparent",
-                }}
-              >
-                {ui.tajweed}: {tajweedColor ? ui.on : ui.off}
-              </button>
-
-              {primaryTranslationMode !== "ar" && primaryTranslationMode !== "ro_ur" && (
+          <div className="bento-card p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowTranslit(!showTranslit)}
+                  onClick={() => setScriptMode(scriptMode === "indopak" ? "uthmani" : "indopak")}
+                  className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
+                  style={{ borderColor: "var(--border-hairline)", backgroundColor: "var(--bg-muted)" }}
+                >
+                  {ui.script}: {scriptMode === "indopak" ? ui.indoPak : ui.uthmani}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTajweedColor(!tajweedColor)}
                   className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
                   style={{
-                    borderColor: showTranslit ? "var(--accent-primary)" : "var(--border-hairline)",
-                    backgroundColor: showTranslit ? "var(--accent-soft)" : "transparent",
+                    borderColor: tajweedColor ? "var(--accent-primary)" : "var(--border-hairline)",
+                    backgroundColor: tajweedColor ? "var(--accent-soft)" : "transparent",
                   }}
                 >
-                  {ui.transliteration}: {showTranslit ? ui.on : ui.off}
+                  {ui.tajweed}: {tajweedColor ? ui.on : ui.off}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (primaryTranslationMode === "ar") {
-                    setArShowTranslation((v) => !v);
-                  } else {
-                    setShowSecondaryTrans((v) => !v);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
-                style={{
-                  borderColor:
-                    (primaryTranslationMode === "ar" ? arShowTranslation : showSecondaryTrans)
-                      ? "var(--accent-primary)"
-                      : "var(--border-hairline)",
-                  backgroundColor:
-                    (primaryTranslationMode === "ar" ? arShowTranslation : showSecondaryTrans)
-                      ? "var(--accent-soft)"
-                      : "transparent",
-                }}
-              >
-                {primaryTranslationMode === "ar"
-                  ? arShowTranslation
-                    ? ui.hideTranslation
-                    : ui.showTranslation
-                  : primaryTranslationMode === "ur"
-                  ? ui.englishToggle
-                  : ui.urduToggle}
-              </button>
+                {primaryTranslationMode !== "ar" && primaryTranslationMode !== "ro_ur" && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTranslit(!showTranslit)}
+                    className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
+                    style={{
+                      borderColor: showTranslit ? "var(--accent-primary)" : "var(--border-hairline)",
+                      backgroundColor: showTranslit ? "var(--accent-soft)" : "transparent",
+                    }}
+                  >
+                    {ui.transliteration}: {showTranslit ? ui.on : ui.off}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (primaryTranslationMode === "ar") {
+                      setArShowTranslation((v) => !v);
+                    } else {
+                      setShowSecondaryTrans((v) => !v);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-xl border font-semibold cursor-pointer"
+                  style={{
+                    borderColor:
+                      (primaryTranslationMode === "ar" ? arShowTranslation : showSecondaryTrans)
+                        ? "var(--accent-primary)"
+                        : "var(--border-hairline)",
+                    backgroundColor:
+                      (primaryTranslationMode === "ar" ? arShowTranslation : showSecondaryTrans)
+                        ? "var(--accent-soft)"
+                        : "transparent",
+                  }}
+                >
+                  {primaryTranslationMode === "ar"
+                    ? arShowTranslation
+                      ? ui.hideTranslation
+                      : ui.showTranslation
+                    : primaryTranslationMode === "ur"
+                    ? ui.englishToggle
+                    : ui.urduToggle}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                  {ui.audio}:
+                </span>
+                <select
+                  aria-label="Quran Reciter"
+                  value={reciterId}
+                  onChange={(e) => setReciterId(e.target.value)}
+                  className="ui-select px-2.5 py-1.5 rounded-xl border text-xs font-semibold outline-none cursor-pointer"
+                  style={{ borderColor: "var(--border-hairline)", backgroundColor: "var(--bg-muted)" }}
+                >
+                  {QURAN_RECITERS.map((r) => (
+                    <option key={r.id} value={r.id} className="text-black">
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setPlaybackRate(playbackRate === 1 ? 1.25 : playbackRate === 1.25 ? 0.75 : 1)}
+                  className="px-2.5 py-1.5 rounded-xl border font-semibold tabular-nums cursor-pointer"
+                  style={{ borderColor: "var(--border-hairline)" }}
+                >
+                  {playbackRate}x
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoAdvance(!autoAdvance)}
+                  className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    borderColor: autoAdvance && !loopAyah ? "var(--accent-primary)" : "var(--border-hairline)",
+                    color: autoAdvance && !loopAyah ? "var(--accent-primary)" : "var(--text-muted)",
+                  }}
+                >
+                  <ListMusic className="w-3.5 h-3.5" />
+                  <span>{ui.autoNext}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLoopAyah(!loopAyah)}
+                  className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  style={{
+                    borderColor: loopAyah ? "var(--accent-gold)" : "var(--border-hairline)",
+                    color: loopAyah ? "var(--accent-gold)" : "var(--text-muted)",
+                  }}
+                >
+                  <Repeat className="w-3.5 h-3.5" />
+                  <span>{ui.loop}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleSleepTimer}
+                  className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer tabular-nums"
+                  style={{
+                    borderColor: sleepSecondsLeft !== null ? "var(--accent-primary)" : "var(--border-hairline)",
+                    color: sleepSecondsLeft !== null ? "var(--accent-primary)" : "var(--text-muted)",
+                  }}
+                >
+                  <Moon className="w-3.5 h-3.5" />
+                  <span>{sleepSecondsLeft !== null ? formatSleep(sleepSecondsLeft) : ui.sleep}</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-                {ui.audio}:
+            <div
+              className="pt-2 border-t flex flex-wrap items-center justify-between gap-2 text-[11px]"
+              style={{ borderColor: "var(--border-hairline)", color: "var(--text-muted)" }}
+            >
+              <span>
+                All 6,236 ayahs include Uthmani Arabic with complete Kanzul Iman Urdu &amp; English.
+                Indo-Pak calligraphy, Hindi, Roman Urdu, and Khazain-ul-Irfan notes apply to the 7 curated highlight verses.
               </span>
-              <button
-                type="button"
-                onClick={() => setPlaybackRate(playbackRate === 1 ? 1.25 : playbackRate === 1.25 ? 0.75 : 1)}
-                className="px-2.5 py-1.5 rounded-xl border font-semibold tabular-nums cursor-pointer"
-                style={{ borderColor: "var(--border-hairline)" }}
-              >
-                {playbackRate}x
-              </button>
-              <button
-                type="button"
-                onClick={() => setAutoAdvance(!autoAdvance)}
-                className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  borderColor: autoAdvance && !loopAyah ? "var(--accent-primary)" : "var(--border-hairline)",
-                  color: autoAdvance && !loopAyah ? "var(--accent-primary)" : "var(--text-muted)",
-                }}
-              >
-                <ListMusic className="w-3.5 h-3.5" />
-                <span>{ui.autoNext}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoopAyah(!loopAyah)}
-                className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer"
-                style={{
-                  borderColor: loopAyah ? "var(--accent-gold)" : "var(--border-hairline)",
-                  color: loopAyah ? "var(--accent-gold)" : "var(--text-muted)",
-                }}
-              >
-                <Repeat className="w-3.5 h-3.5" />
-                <span>{ui.loop}</span>
-              </button>
-              <button
-                type="button"
-                onClick={cycleSleepTimer}
-                className="px-2.5 py-1.5 rounded-xl border font-semibold inline-flex items-center gap-1 cursor-pointer tabular-nums"
-                style={{
-                  borderColor: sleepSecondsLeft !== null ? "var(--accent-primary)" : "var(--border-hairline)",
-                  color: sleepSecondsLeft !== null ? "var(--accent-primary)" : "var(--text-muted)",
-                }}
-              >
-                <Moon className="w-3.5 h-3.5" />
-                <span>{sleepSecondsLeft !== null ? formatSleep(sleepSecondsLeft) : ui.sleep}</span>
-              </button>
+              {corpusIntegrity === "verified" && (
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-500 shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>SHA-256 Corpus Verified</span>
+                </span>
+              )}
+              {corpusIntegrity === "mismatch" && (
+                <span className="inline-flex items-center gap-1 font-semibold text-rose-500 shrink-0">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>SHA-256 Checksum Mismatch</span>
+                </span>
+              )}
             </div>
           </div>
         )}
       </div>
+
+      {corpusIntegrity === "mismatch" && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl border text-xs flex items-center gap-2 text-rose-500"
+          style={{ borderColor: "rgba(244,63,94,0.45)", backgroundColor: "rgba(244,63,94,0.08)" }}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>
+            Sacred text integrity warning: loaded Quran corpus SHA-256 hash did not match the signed manifest.
+          </span>
+        </div>
+      )}
 
       {audioError && (
         <div

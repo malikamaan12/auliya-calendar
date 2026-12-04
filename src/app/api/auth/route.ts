@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   BackendError,
   buildPublicView,
+  isDemoAuthEnabled,
   opDemoSwitchRole,
   opLoginUser,
   opLogoutSession,
@@ -10,6 +11,8 @@ import {
   resolveSessionUser,
 } from "@/lib/backend-core";
 import {
+  attachSessionCookie,
+  checkRateLimit,
   getRequestContext,
   persistServerDatabase,
   toErrorResponse,
@@ -31,6 +34,7 @@ export async function POST(req: Request) {
     const action = body?.action;
 
     if (action === "register") {
+      checkRateLimit(req, "auth_register", 10, 10 * 60_000);
       const res = await opRegisterUser(db, {
         name: String(body.name || ""),
         email: String(body.email || ""),
@@ -41,42 +45,55 @@ export async function POST(req: Request) {
       });
       await persistServerDatabase(db);
       const nextActor = resolveSessionUser(db, res.token);
-      return NextResponse.json({
-        token: res.token,
-        user: res.user,
-        state: buildPublicView(db, nextActor, "server-api"),
-      });
+      return attachSessionCookie(
+        NextResponse.json({
+          token: res.token,
+          user: res.user,
+          state: buildPublicView(db, nextActor, "server-api"),
+        }),
+        res.token
+      );
     }
 
     if (action === "login") {
+      checkRateLimit(req, "auth_login", 10, 10 * 60_000);
       const res = await opLoginUser(db, {
         email: String(body.email || ""),
         password: String(body.password || ""),
       });
       await persistServerDatabase(db);
       const nextActor = resolveSessionUser(db, res.token);
-      return NextResponse.json({
-        token: res.token,
-        user: res.user,
-        state: buildPublicView(db, nextActor, "server-api"),
-      });
+      return attachSessionCookie(
+        NextResponse.json({
+          token: res.token,
+          user: res.user,
+          state: buildPublicView(db, nextActor, "server-api"),
+        }),
+        res.token
+      );
     }
 
     if (action === "demo-switch") {
+      if (!isDemoAuthEnabled()) {
+        throw new BackendError("Demo role switching is disabled in this environment.", 403);
+      }
       const res = await opDemoSwitchRole(db, body.role);
       await persistServerDatabase(db);
       const nextActor = resolveSessionUser(db, res.token);
-      return NextResponse.json({
-        token: res.token,
-        user: res.user,
-        state: buildPublicView(db, nextActor, "server-api"),
-      });
+      return attachSessionCookie(
+        NextResponse.json({
+          token: res.token,
+          user: res.user,
+          state: buildPublicView(db, nextActor, "server-api"),
+        }),
+        res.token
+      );
     }
 
     if (action === "logout") {
       await opLogoutSession(db, token);
       await persistServerDatabase(db);
-      return NextResponse.json({ ok: true });
+      return attachSessionCookie(NextResponse.json({ ok: true }), null);
     }
 
     if (action === "update-profile") {

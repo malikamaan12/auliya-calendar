@@ -9,19 +9,19 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 11,
     category: "Aqaid & Seerah",
     question:
-      "Which expedition of Rajab 9 AH was called 'Ghazwat al-Usrah' (The Expedition of Hardship), for which Sayyiduna Uthman ibn Affan (رضي الله عنه) generously equipped the Muslim army?",
+      "Which 3rd–4th century Hijri Egyptian Hanafi Muhaddith (239–321 AH) authored 'Al-Aqidah at-Tahawiyyah', the concise classical creed summarizing the orthodox faith of Imam Abu Hanifa and his two senior disciples?",
     options: [
-      "The Expedition of Hunayn",
-      "The Expedition of Mu'tah",
-      "The Expedition of Tabuk",
-      "The Expedition of Khaybar",
+      "Imam Abu Ja'far Ahmad ibn Muhammad at-Tahawi",
+      "Imam Abu al-Layth as-Samarqandi",
+      "Imam Fakhr al-Islam al-Bazdawi",
+      "Imam Shams al-A'immah al-Halwani",
     ],
-    correctIdx: 2,
+    correctIdx: 0,
     isharaHint:
-      "Undertaken toward the northern Byzantine frontier during intense summer heat and drought; referenced in Surah At-Tawbah 9:117.",
-    communityPoll: [9, 10, 74, 7],
+      "He also authored the celebrated Hadith-Fiqh masterpiece 'Sharh Ma'ani al-Athar', demonstrating the Hadith proofs of the Hanafi Madhhab.",
+    communityPoll: [77, 9, 8, 6],
     proofExplanation:
-      "Jami' at-Tirmidhi (#3700) records that Sayyiduna Uthman donated hundreds of equipped camels and 1,000 gold dinars for Jaysh al-Usrah at Tabuk, prompting the Prophet ﷺ to declare that nothing would harm Uthman thereafter.",
+      "Imam Abu Ja'far at-Tahawi (d. 321 AH) explicitly opened Al-Aqidah at-Tahawiyyah as a statement of the creed of Ahl-e-Sunnat wal-Jama'at upon the methodology of Imam Abu Hanifa, Imam Abu Yusuf, and Imam Muhammad.",
     proofLink: "/fiqh",
     proofLinkLabel: "Explore Seerah & Aqaid References",
   },
@@ -93,19 +93,19 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 11,
     category: "Aqaid & Seerah",
     question:
-      "Which 4th-century Hijri Hanafi theologian of Samarkand (d. 333 AH) authored 'Kitab at-Tawhid' and 'Ta'wilat Ahl as-Sunnah', systematizing the Sunni doctrinal school followed by Hanafis worldwide?",
+      "Which 6th-century Hijri Maliki judge and Hadith master of Ceuta and Marrakesh (476–544 AH) authored 'Ash-Shifa bi-Ta'rif Huquq al-Mustafa', the celebrated Sunni classic on the majesty, miracles, and rights of the Noble Prophet ﷺ?",
     options: [
       "Imam Abu al-Qasim al-Qushayri",
-      "Imam Abu Mansur al-Maturidi",
+      "Qadi Iyad ibn Musa al-Yahsubi",
       "Imam Abu Bakr al-Baqillani",
       "Imam Abd al-Qahir al-Baghdadi",
     ],
     correctIdx: 1,
     isharaHint:
-      "Honored as 'Imam al-Huda', he stands alongside Imam Abu al-Hasan al-Ash'ari as one of the two recognized Imams of Ahl-e-Sunnat Kalam.",
-    communityPoll: [8, 73, 10, 9],
+      "Mulla Ali al-Qari wrote the renowned commentary 'Sharh ash-Shifa' on his masterpiece, and Imam Ahmad Raza Khan frequently cited it in defense of Prophetic honor.",
+    communityPoll: [8, 75, 9, 8],
     proofExplanation:
-      "Imam Abu Mansur Muhammad ibn Muhammad al-Maturidi as-Samarkandi (d. 333 AH) articulated the theological methodology transmitted from Imam Abu Hanifa, forming one of the two orthodox pillars of Ahl-e-Sunnat wal-Jama'at.",
+      "Qadi Iyad al-Yahsubi (d. 544 AH) authored Ash-Shifa bi-Ta'rif Huquq al-Mustafa, detailing the Prophet's ﷺ exalted station, miracles, obligatory reverence, and the severe ruling against any disrespect toward him.",
     proofLink: "/fiqh",
     proofLinkLabel: "Review Sunni Aqaid Foundations",
   },
@@ -624,7 +624,7 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     question:
       "In Surah Al-Inshiqaq 84:16 ('Fala uqsimu bish-shafaq'), how does Ala Hazrat's Kanzul Iman translate the Divine oath by 'ash-Shafaq'?",
     options: [
-      "So I swear by the twilight glow of the evening ('To mujhe qasam hai sham ki shafaq ki')",
+      "So by oath of the late evening's glow ('To mujhe qasam hai shaam ke ujale ki')",
       "So I swear by the cool breeze before daybreak",
       "So I swear by the midday brilliance of the sun",
       "So I swear by the shooting stars of the heavens",
@@ -634,7 +634,7 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
       "Followed immediately in verses 84:17–18 by 'And by the night and all that it gathers in, and by the moon when it grows full'.",
     communityPoll: [72, 10, 9, 9],
     proofExplanation:
-      "Kanzul Iman renders Surah Al-Inshiqaq 84:16 as 'To mujhe qasam hai sham ki shafaq ki', highlighting the evening horizon glow after sunset before complete nightfall.",
+      "Kanzul Iman verbatim renders Surah Al-Inshiqaq 84:16 as 'تو مجھے قسم ہے شام کے اجالے کی' ('To mujhe qasam hai shaam ke ujale ki'), referring to the evening twilight glow after sunset.",
     proofLink: "/quran",
     proofLinkLabel: "Read Surah Al-Inshiqaq in Kanzul Iman",
   },
@@ -727,21 +727,21 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 12,
     category: "Lives of the Auliya",
     question:
-      "Which Suhrawardi master of Baghdad (539–632 AH) authored 'Awarif al-Ma'arif', the classical Arabic manual of Sufi ethics and Khanqah discipline taught personally by Baba Farid Ganj Shakar and Hazrat Nizamuddin Auliya?",
+      "Which towering Firdausi master of Bihar Sharif (661–782 AH), honored as 'Makhdoom-ul-Mulk', authored the celebrated hundred Persian spiritual epistles 'Maktubat-e-Sadi' addressed to Qazi Shamsuddin?",
     options: [
-      "Shaykh Abu an-Najib Abdul Qadir as-Suhrawardi",
-      "Shaykh Shihabuddin Abu Hafs Umar as-Suhrawardi",
-      "Shaykh Bahauddin Zakariya Multani",
+      "Shaykh Najibuddin Firdausi",
+      "Makhdoom Shaykh Sharafuddin Ahmad ibn Yahya Maneri",
+      "Shaykh Jalaluddin Tabrizi",
       "Shaykh Rukn-e-Alam Abu al-Fath",
     ],
     correctIdx: 1,
     isharaHint:
-      "He was the nephew and spiritual successor of Shaykh Abu an-Najib as-Suhrawardi and the direct Murshid of Shaykh Bahauddin Zakariya Multani.",
-    communityPoll: [14, 66, 12, 8],
+      "Trained in Sonargaon (Bengal) and initiated in Delhi by Khwaja Najibuddin Firdausi, his Khanqah in Bihar Sharif became a beacon of Sunni Tasawwuf and Hanafi scholarship.",
+    communityPoll: [12, 68, 11, 9],
     proofExplanation:
-      "Shaykh-ush-Shuyukh Shihabuddin Umar as-Suhrawardi (d. 632 AH) penned Awarif al-Ma'arif, grounding every etiquette of the Khanqah, Suhbah, and Wudu/Salah devotion directly in Prophetic Hadith.",
+      "Makhdoom-ul-Mulk Shaykh Sharafuddin Yahya Maneri (d. 782 AH / 1381 CE) composed Maktubat-e-Sadi (The Hundred Letters) elucidating Tawhid, repentance, patience, and strict adherence to the Shari'ah.",
     proofLink: "/auliya",
-    proofLinkLabel: "Explore Suhrawardi & Chishti Masters",
+    proofLinkLabel: "Explore Classical Awliya Letters",
   },
   {
     id: "q-t12-16",
@@ -899,21 +899,21 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 13,
     category: "Lives of the Auliya",
     question:
-      "Which ruler of Simnan abdicated his royal crown to enter the discipleship of Shaykh Ala-ul-Haq Pandawi in Bengal before settling at Kichaucha Sharif, with his encyclopedic Sufi discourses preserved as 'Lata'if-e-Ashrafi'?",
+      "Which 11th–12th century Hijri Qadri master (1070–1142 AH) founded the renowned Khanqah-e-Barkatiyyah at Marehra Sharif, authored 'Awrad-e-Barkatiyyah', and became the spiritual forebear of the Qadri-Barkati-Razavi chain?",
     options: [
       "Hazrat Makhdoom Jahanian Jahangasht of Uch Sharif",
       "Hazrat Shah Mina of Lucknow",
-      "Sultan-ut-Tarikin Makhdoom Sayyid Ashraf Jahangir Simnani",
-      "Hazrat Sharafuddin Yahya Maneri of Bihar Sharif",
+      "Sayyid Shah Barakatullah Marehravi",
+      "Hazrat Khwaja Muhibbullah Allahabadi",
     ],
     correctIdx: 2,
     isharaHint:
-      "His Urs is commemorated on 28 Muharram at Kichaucha Sharif (Ambedkar Nagar, UP), and Nizam Yamani compiled his Malfuzat into Lata'if-e-Ashrafi.",
-    communityPoll: [12, 9, 67, 12],
+      "Honored as 'Sahib-ul-Barakat', he composed devotional Persian poetry under the pen-name 'Ishqi' and Hindi couplets under 'Pemi', with his Urs observed on 10 Muharram.",
+    communityPoll: [11, 9, 69, 11],
     proofExplanation:
-      "Ghaus-ul-Alam Makhdoom Sayyid Ashraf Jahangir Simnani (d. 808 AH) renounced the throne of Simnan, traveled widely with Mir Sayyid Ali Hamadani, and established the Ashrafi Chishti center at Kichaucha Sharif.",
+      "Sayyid Shah Barakatullah Marehravi (1070–1142 AH) established the Khanqah-e-Barkatiyyah in Marehra Sharif (Etah, UP), through which the Qadri-Barkati Khilafat reached Sayyid Shah Aale Rasool and Imam Ahmad Raza Khan.",
     proofLink: "/auliya",
-    proofLinkLabel: "View Chishti Ashrafi Legacy",
+    proofLinkLabel: "View Qadri-Barkati Spiritual Lineage",
   },
   {
     id: "q-t13-04",
@@ -1151,7 +1151,7 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 13,
     category: "Lives of the Auliya",
     question:
-      "Which Qadri-Chishti master of Punjab (1859–1937 CE), deeply versed in Ibn Arabi and Rumi, composed the beloved Punjabi Na'at couplet 'Kithe Mehr Ali Kithe Teri Sana, Gustakh Akhin Kithe Ja Ariyan'?",
+      "Which Qadri-Chishti scholar-saint of Punjab (1859–1937 CE), deeply versed in classical Tasawwuf and Hadith, composed the celebrated Punjabi Na'at 'Aj Sik Mitran Di Wadheri Ae' collected in his diwan 'Mir'at al-'Irfan'?",
     options: [
       "Hazrat Sultan Bahu of Jhang",
       "Hazrat Pir Sayyid Mehr Ali Shah of Golra Sharif",
@@ -1160,7 +1160,7 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     ],
     correctIdx: 1,
     isharaHint:
-      "The poet's own blessed name appears inside the first hemistich, collected in his poetic diwan Mir'at al-'Irfan.",
+      "Rested at Golra Sharif near Islamabad, he composed this Na'at expressing deep humility at the blessed threshold of Madinah Munawwarah.",
     communityPoll: [12, 67, 11, 10],
     proofExplanation:
       "Pir Sayyid Mehr Ali Shah Golravi (رحمة الله عليه) composed 'Aj Sik Mitran Di Wadheri Ae' after beholding the Holy Prophet ﷺ, expressing profound humility at the threshold of Madinah Munawwarah.",
@@ -1307,14 +1307,14 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
       "And He found you wandering in the valleys of Makkah, so He pointed out the trail",
       "And He found you unacquainted with earlier chronicles, so He narrated history",
       "And He found you seeking mercantile trade in Syria, so He granted prosperity",
-      "And He found you immersed in His Love, so He gave way unto Himself ('Aur tumhein apni mahabbat mein gum paya to apni taraf rah di')",
+      "And He found you deeply engrossed in His Love, so He gave way unto Himself ('Aur tumhein apni mahabbat mein khud-raftah paya to apni taraf rah di')",
     ],
     correctIdx: 3,
     isharaHint:
       "Imam ar-Razi in Mafatih al-Ghayb and Shihab al-Khafaji explain this noble sense of intense, all-consuming Divine love—protecting the sanctity of Nubuwwat from literalist mistranslation.",
     communityPoll: [10, 12, 13, 65],
     proofExplanation:
-      "Kanzul Iman translates Surah Ad-Duha 93:7 with exquisite theological precision ('Aur tumhein apni mahabbat mein gum paya to apni taraf rah di'), grounded in classical exegesis (Razi, Khafaji, and Khazain-ul-Irfan).",
+      "Kanzul Iman verbatim translates Surah Ad-Duha 93:7 as 'اور تمہیں اپنی محبت میں خود رفتہ پایا تو اپنی طرف راہ دی' ('Aur tumhein apni mahabbat mein khud-raftah paya to apni taraf rah di'), grounded in classical exegesis (Razi, Khafaji, and Khazain-ul-Irfan).",
     proofLink: "/quran",
     proofLinkLabel: "Read Surah Ad-Duha in Kanzul Iman",
   },
@@ -1323,42 +1323,42 @@ export const TIERS_11_TO_15: QuizQuestion[] = [
     tier: 14,
     category: "Lives of the Auliya",
     question:
-      "Where is the blessed resting sanctuary (Mazar Sharif) of Sadr-ush-Shariah Allama Mufti Amjad Ali Aazmi (1882–1948 CE), author of 'Bahar-e-Shariat', whose annual Urs is commemorated on 2 Dhu al-Qi'dah?",
+      "Which devout 6th-century Hijri Hanafi jurist and saint of Fergana (511–593 AH) fasted continuously for thirteen years while authoring 'Al-Hidayah', keeping his fasting concealed even from his closest servants?",
     options: [
-      "Bareilly Sharif, Uttar Pradesh",
-      "Ghosi (Mau District), Uttar Pradesh",
-      "Marehra Sharif (Etah District), Uttar Pradesh",
-      "Muradabad, Uttar Pradesh",
+      "Imam Shams al-A'immah Muhammad as-Sarakhsi",
+      "Imam Burhanuddin Ali ibn Abi Bakr al-Marghinani",
+      "Imam Ala'uddin Abu Bakr al-Kasani",
+      "Imam Fakhruddin Hasan Qadikhan",
     ],
     correctIdx: 1,
     isharaHint:
-      "He breathed his last in Bombay while departing for Hajj in 1367 AH and was carried by train to his ancestral hometown in eastern Uttar Pradesh.",
-    communityPoll: [16, 61, 12, 11],
+      "Laid to rest in Samarkand, his four-volume commentary on his own 'Bidayat al-Mubtadi' became the universal benchmark of classical Hanafi jurisprudence.",
+    communityPoll: [14, 64, 12, 10],
     proofExplanation:
-      "Sadr-ush-Shariah Badr-ut-Tariqah Mufti Amjad Ali Aazmi (رحمة الله عليه) passed away on 2 Dhu al-Qi'dah 1367 AH (1948 CE) and rests in his hometown of Ghosi, Mau District, Uttar Pradesh.",
-    proofLink: "/auliya",
-    proofLinkLabel: "Explore Razavi & Qadri Scholars",
+      "Imam Burhanuddin al-Marghinani (d. 593 AH / 1197 CE) authored Al-Hidayah over thirteen years of continuous fasting and devotion; scholars praised it as 'like the Quran in abrogating earlier legal digests in clarity and acceptance'.",
+    proofLink: "/fiqh",
+    proofLinkLabel: "Explore Classical Hanafi Masters",
   },
   {
     id: "q-t14-04",
     tier: 14,
     category: "Hanafi Fiqh",
     question:
-      "How is the complete 20-part (Hissay) structure of 'Bahar-e-Shariat' organized between the authorship of Sadr-ush-Shariah Mufti Amjad Ali Aazmi and its completion after his passing?",
+      "Which towering 13th-century Hijri Damascene Hanafi Muhaqqiq (1198–1252 AH) authored 'Radd al-Muhtar 'ala ad-Durr al-Mukhtar' (famous as 'Hashiyat Ibn Abidin' / 'Fatawa Shami'), the premier late-classical verification relied upon by Hanafi Muftis worldwide?",
     options: [
-      "Parts 1 to 10 were written by Ala Hazrat, and Parts 11 to 20 by Sadr-ush-Shariah",
-      "All 20 parts were completed in 1911 CE before Kanzul Iman was penned",
-      "Parts 1 to 5 cover Fiqh while Parts 6 to 20 consist solely of Arabic poetry",
-      "Sadr-ush-Shariah personally authored Parts 1 through 17 (from Sunni Aqaid to Mu'amalat), and his senior disciples compiled Parts 18 through 20 (culminating in Kitab al-Fara'id) using his methodology",
+      "Allama Ala'uddin al-Haskafi of Damascus",
+      "Allama Zaynuddin Ibn Nujaym of Egypt",
+      "Allama Kamaluddin Ibn al-Humam of Alexandria",
+      "Allama Sayyid Muhammad Amin Ibn Abidin ash-Shami",
     ],
     correctIdx: 3,
     isharaHint:
-      "Bound typically into three comprehensive volumes, Part 1 establishes Aqaid, Parts 2–6 cover Ibadat, Parts 7–17 cover family/social/commercial law, and Parts 18–20 complete the remaining chapters up to Inheritance.",
-    communityPoll: [11, 14, 15, 60],
+      "He also wrote the celebrated juristic methodology poem 'Uqud Rasm al-Mufti', codified the hierarchy of Hanafi fatwa books, and was a Naqshbandi-Khalidi and Qadri initiate.",
+    communityPoll: [12, 11, 13, 64],
     proofExplanation:
-      "Sadr-ush-Shariah personally completed 17 parts of Bahar-e-Shariat before his Wisal in 1367 AH, and his qualified disciples faithfully compiled Parts 18–20 from authentic Hanafi Fatawa to fulfill his 20-part plan.",
+      "Allama Sayyid Muhammad Amin Ibn Abidin ash-Shami (1784–1836 CE) synthesized seven centuries of Hanafi scholarship in Radd al-Muhtar, which Ala Hazrat Imam Ahmad Raza Khan and Sadr-ush-Shariah cite constantly as 'Shami'.",
     proofLink: "/fiqh",
-    proofLinkLabel: "Browse Bahar-e-Shariat Structure",
+    proofLinkLabel: "Study Hanafi Fatwa Authorities",
   },
   {
     id: "q-t14-05",

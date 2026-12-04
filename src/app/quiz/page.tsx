@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import {
   buildRandomizedDeck,
+  FASTEST_FINGER_BANK,
   FastestFingerChallenge,
   pickAlternateQuestionForTier,
   pickRandomFastestFinger,
@@ -56,6 +57,7 @@ import {
   QuizVaultProfile,
   saveQuizVault,
   speakHostLine,
+  stopHostSpeech,
 } from "@/lib/quiz-fx";
 import {
   FloatingToastItem,
@@ -66,6 +68,7 @@ import {
   SanadCertificateModal,
   StageMood,
 } from "@/components/QuizStageFx";
+import { backendClient } from "@/lib/backend-client";
 import { useApp } from "@/lib/store";
 import { LangCode, t, tp } from "@/lib/i18n";
 
@@ -801,8 +804,15 @@ function stripLeadingSymbols(raw: string): string {
   return raw.replace(/^[^A-Za-z0-9]+/, "").trim();
 }
 
+function buildDeterministicInitialDeck(): QuizQuestion[] {
+  return Array.from({ length: 15 }, (_, idx) => {
+    const tierNum = idx + 1;
+    return QUIZ_BANK.find((q) => q.tier === tierNum) || QUIZ_BANK[idx % QUIZ_BANK.length];
+  });
+}
+
 export default function QuizPage() {
-  const { lang, addIlmPoints, ilmPoints, bestQuizTier, user } = useApp();
+  const { lang, addIlmPoints, ilmPoints, bestQuizTier, user, backend } = useApp();
   const ui = QUIZ_UI[lang] || QUIZ_UI.en;
 
   // Persistent Gamification Vault (seen questions, mastered questions, medals, history)
@@ -816,11 +826,11 @@ export default function QuizPage() {
   const [dramaticMode, setDramaticMode] = useState(true);
   const droneRef = useRef<HotSeatDrone | null>(null);
 
-  // Game Mode & Deck State
+  // Game Mode & Deck State (deterministic on SSR, randomized post-mount to prevent hydration mismatch)
   const [topicFilter, setTopicFilter] = useState<TopicFilter>("all");
   const [runFormat, setRunFormat] = useState<RunFormat>("ladder15");
   const [deck, setDeck] = useState<QuizQuestion[]>(() =>
-    buildTopicDeck("all", [], "ladder15")
+    buildDeterministicInitialDeck()
   );
   const [tierIdx, setTierIdx] = useState(0);
   const [selectedOpt, setSelectedOpt] = useState<number | null>(null);
@@ -866,24 +876,44 @@ export default function QuizPage() {
   const [sanadOpen, setSanadOpen] = useState(false);
   const [vaultDrawerOpen, setVaultDrawerOpen] = useState(false);
 
-  // Fastest Finger First State
+  // Fastest Finger First State (deterministic initial challenge for SSR)
   const [fffOpen, setFffOpen] = useState(false);
-  const [fffChallenge, setFffChallenge] = useState<FastestFingerChallenge>(() =>
-    pickRandomFastestFinger()
+  const [fffChallenge, setFffChallenge] = useState<FastestFingerChallenge>(
+    () => FASTEST_FINGER_BANK[0]
   );
   const [fffPickOrder, setFffPickOrder] = useState<number[]>([]);
   const [fffTimeLeft, setFffTimeLeft] = useState(25);
   const [fffStatus, setFffStatus] = useState<"playing" | "won" | "lost">("playing");
 
   const lockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
-  // Hydrate Vault from localStorage and deal an unseen-prioritized randomized deck
+  const scheduleStageTimer = useCallback((fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      stageTimersRef.current = stageTimersRef.current.filter((tId) => tId !== id);
+      fn();
+    }, ms);
+    stageTimersRef.current.push(id);
+    return id;
+  }, []);
+
+  const clearStageTimers = useCallback(() => {
+    if (lockTimerRef.current) {
+      clearTimeout(lockTimerRef.current);
+      lockTimerRef.current = null;
+    }
+    stageTimersRef.current.forEach((id) => clearTimeout(id));
+    stageTimersRef.current = [];
+  }, []);
+
+  // Hydrate Vault from localStorage and deal an unseen-prioritized randomized deck client-side
   useEffect(() => {
     const loaded = loadQuizVault();
     Promise.resolve().then(() => {
       setVault(loaded);
       setVaultHydrated(true);
       setDeck(buildTopicDeck("all", loaded.seenQuestionIds, "ladder15"));
+      setFffChallenge(pickRandomFastestFinger());
     });
   }, []);
 
@@ -906,11 +936,11 @@ export default function QuizPage() {
     (label: string, sublabel?: string, tone: FloatingToastItem["tone"] = "gold") => {
       const id = Date.now() + Math.floor(Math.random() * 10000);
       setToasts((prev) => [...prev.slice(-3), { id, label, sublabel, tone }]);
-      setTimeout(() => {
+      scheduleStageTimer(() => {
         setToasts((prev) => prev.filter((item) => item.id !== id));
       }, 2800);
     },
-    []
+    [scheduleStageTimer]
   );
 
   const fireConfetti = useCallback((kind: ParticleBurstKind) => {
@@ -1041,9 +1071,11 @@ export default function QuizPage() {
       finalOutcome: "won" | "walked" | "wrong",
       achievedTier?: number,
       maxRunStreak = peakStreak,
-      extraMedals: string[] = []
+      extraMedals: string[] = [],
+      overrideSpeedBonusTotal?: number
     ) => {
-      const totalAward = pts + speedBonusTotal;
+      const effectiveSpeedBonus = overrideSpeedBonusTotal ?? speedBonusTotal;
+      const totalAward = pts + effectiveSpeedBonus;
       if (totalAward > 0) addIlmPoints(totalAward, achievedTier);
       setBankedXp(totalAward);
       updateVaultEndOfRun(
@@ -1122,9 +1154,10 @@ export default function QuizPage() {
 
   useEffect(() => {
     return () => {
-      if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
+      clearStageTimers();
+      stopHostSpeech();
     };
-  }, []);
+  }, [clearStageTimers]);
 
   // Compute dynamic Poll adjusted for 50:50 eliminations
   const effectivePoll = useMemo(() => {
@@ -1149,10 +1182,24 @@ export default function QuizPage() {
   const lifelinesUsedCount = Object.values(usedLifelines).filter(Boolean).length;
 
   const revealAnswer = useCallback(
-    (idx: number) => {
+    async (idx: number) => {
+      let isAnswerCorrect = idx === questionCorrectIdx;
+
+      // Authoritative server verification when running in server-api mode
+      if (backend.backendMode === "server-api") {
+        const serverCheck = await backendClient.verifyQuizAnswer({
+          questionId,
+          selectedIdx: idx,
+          selectedOptionText: question.options[idx] ?? "",
+        });
+        if (serverCheck) {
+          isAnswerCorrect = serverCheck.correct;
+        }
+      }
+
       setIsLocking(false);
 
-      if (idx === questionCorrectIdx) {
+      if (isAnswerCorrect) {
         setDoubleDipActive(false);
         setDoubleDipSecondChance(false);
 
@@ -1173,7 +1220,8 @@ export default function QuizPage() {
         } else {
           speedBonus = 150 * Math.min(5, nextStreak);
         }
-        setSpeedBonusTotal((s) => s + speedBonus);
+        const nextSpeedBonusTotal = speedBonusTotal + speedBonus;
+        setSpeedBonusTotal(nextSpeedBonusTotal);
 
         if (nextStreak === 3 && !timeBoostUsed && !timeBoostAvailable) {
           setTimeBoostAvailable(true);
@@ -1227,11 +1275,15 @@ export default function QuizPage() {
             playQuizSfx("win", muted);
             fireConfetti("grand_crown");
             speakHostLine(ui.championshipCompleted, hostVoiceOn);
-            commitPoints(earned, "won", 15, nextPeak, [
-              ...newlyEarnedMedals,
-              "grand-crown",
-            ]);
-            setTimeout(() => setSanadOpen(true), 1200);
+            commitPoints(
+              earned,
+              "won",
+              15,
+              nextPeak,
+              [...newlyEarnedMedals, "grand-crown"],
+              nextSpeedBonusTotal
+            );
+            scheduleStageTimer(() => setSanadOpen(true), 1200);
           } else {
             setOutcome("correct");
             if (hitSafe) {
@@ -1273,8 +1325,15 @@ export default function QuizPage() {
             setOutcome("won");
             playQuizSfx("win", muted);
             fireConfetti("grand_crown");
-            commitPoints(earned, "won", undefined, nextPeak, newlyEarnedMedals);
-            setTimeout(() => setSanadOpen(true), 1000);
+            commitPoints(
+              earned,
+              "won",
+              undefined,
+              nextPeak,
+              newlyEarnedMedals,
+              nextSpeedBonusTotal
+            );
+            scheduleStageTimer(() => setSanadOpen(true), 1000);
           } else {
             setOutcome("correct");
             playQuizSfx("correct", muted, nextStreak);
@@ -1309,10 +1368,13 @@ export default function QuizPage() {
     [
       questionCorrectIdx,
       questionId,
+      question.options,
+      backend.backendMode,
       streak,
       peakStreak,
       secondsLeft,
       totalSeconds,
+      speedBonusTotal,
       timeBoostUsed,
       timeBoostAvailable,
       pushToast,
@@ -1331,6 +1393,7 @@ export default function QuizPage() {
       doubleDipActive,
       doubleDipSecondChance,
       safeXp,
+      scheduleStageTimer,
     ]
   );
 
@@ -1345,7 +1408,8 @@ export default function QuizPage() {
       );
       lockTimerRef.current = setTimeout(
         () => {
-          revealAnswer(idx);
+          lockTimerRef.current = null;
+          void revealAnswer(idx);
         },
         dramaticMode ? 1350 : 450
       );
@@ -1363,6 +1427,8 @@ export default function QuizPage() {
   );
 
   const nextTier = useCallback(() => {
+    clearStageTimers();
+    stopHostSpeech();
     const next = Math.min(totalSteps - 1, tierIdx + 1);
     setTierIdx(next);
     setSecondsLeft(getClockForStep(next, runFormat));
@@ -1377,11 +1443,12 @@ export default function QuizPage() {
     setDoubleDipActive(false);
     setDoubleDipSecondChance(false);
     playQuizSfx("select", muted);
-  }, [totalSteps, tierIdx, getClockForStep, runFormat, muted]);
+  }, [clearStageTimers, totalSteps, tierIdx, getClockForStep, runFormat, muted]);
 
   const startNewRun = useCallback(
     (topic: TopicFilter, fmt: RunFormat = runFormat) => {
-      if (lockTimerRef.current) clearTimeout(lockTimerRef.current);
+      clearStageTimers();
+      stopHostSpeech();
       const currentSeen = loadQuizVault().seenQuestionIds;
       const freshDeck = buildTopicDeck(topic, currentSeen, fmt);
 
@@ -1428,10 +1495,10 @@ export default function QuizPage() {
         "violet"
       );
     },
-    [runFormat, getClockForStep, muted, pushToast, ui]
+    [clearStageTimers, runFormat, getClockForStep, muted, pushToast, ui]
   );
 
-  // Fastest Finger First Handlers
+  // Fastest Finger First Handlers (daily XP reward cap: once per day)
   const openFastestFinger = () => {
     const pick = pickRandomFastestFinger(fffChallenge.id);
     setFffChallenge(pick);
@@ -1455,12 +1522,33 @@ export default function QuizPage() {
         const fastBonus = fffTimeLeft >= 15 ? 500 : 250;
         playQuizSfx("milestone", muted);
         fireConfetti("padav");
-        addIlmPoints(fastBonus);
-        pushToast(
-          `${ui.modeFastestFinger} (+${fastBonus} XP)`,
-          `${fffTimeLeft}s`,
-          "gold"
-        );
+
+        const todayKey = new Date().toISOString().slice(0, 10);
+        let alreadyClaimedToday = false;
+        try {
+          alreadyClaimedToday =
+            window.localStorage.getItem("sahib_ilm_fff_xp_day") === todayKey;
+          if (!alreadyClaimedToday) {
+            window.localStorage.setItem("sahib_ilm_fff_xp_day", todayKey);
+          }
+        } catch {
+          // ignore storage unavailability
+        }
+
+        if (!alreadyClaimedToday) {
+          addIlmPoints(fastBonus);
+          pushToast(
+            `${ui.modeFastestFinger} (+${fastBonus} XP)`,
+            `${fffTimeLeft}s`,
+            "gold"
+          );
+        } else {
+          pushToast(
+            ui.modeFastestFinger,
+            `${fffTimeLeft}s · Daily XP already claimed`,
+            "gold"
+          );
+        }
         if (fffTimeLeft >= 15) {
           setVault((prev) => {
             if (prev.unlockedMedals.includes("speed-demon")) return prev;
@@ -1498,7 +1586,7 @@ export default function QuizPage() {
       "walked",
       isLadder ? tierIdx + (outcome === "correct" ? 1 : 0) : undefined
     );
-    setTimeout(() => setSanadOpen(true), 650);
+    scheduleStageTimer(() => setSanadOpen(true), 650);
   };
 
   // Lifeline 1: 50:50
@@ -1522,12 +1610,12 @@ export default function QuizPage() {
     setUsedLifelines((u) => ({ ...u, ishara: true }));
     setIsharaRinging(true);
     playQuizSfx("phone_ring", muted);
-    setTimeout(() => {
+    scheduleStageTimer(() => {
       setIsharaRinging(false);
       setShowIshara(true);
       playQuizSfx("lifeline", muted);
     }, 900);
-  }, [usedLifelines.ishara, outcome, isLocking, muted]);
+  }, [usedLifelines.ishara, outcome, isLocking, muted, scheduleStageTimer]);
 
   // Lifeline 3: Community Poll
   const triggerPoll = () => {
@@ -1538,16 +1626,40 @@ export default function QuizPage() {
     pushToast(ui.lifelinePoll, undefined, "violet");
   };
 
-  // Lifeline 4: Switch Question
-  const triggerTabdeeli = () => {
+  // Lifeline 4: Switch Question (honors Islamic History & sub-topics accurately)
+  const triggerTabdeeli = useCallback(() => {
     if (usedLifelines.tabdeeli || outcome !== "playing" || isLocking) return;
     const exclude = [...deck.map((d) => d.id), ...vault.seenQuestionIds.slice(-40)];
-    const replacement = pickAlternateQuestionForTier(
-      question.id,
-      question.tier,
-      toBaseQuizCategory(topicFilter),
-      exclude
-    );
+    const excludeSet = new Set([...exclude, question.id]);
+    let replacement: QuizQuestion;
+
+    if (topicFilter === "history" || topicFilter === "aqidah" || topicFilter === "seerah") {
+      const topicMatches = QUIZ_BANK.filter(
+        (q) =>
+          q.tier === question.tier &&
+          !excludeSet.has(q.id) &&
+          matchesScholarlyTopic(q, topicFilter)
+      );
+      if (topicMatches.length > 0) {
+        const pickedIdx = Math.floor(Math.random() * topicMatches.length);
+        replacement = shuffleQuestionOptions(topicMatches[pickedIdx]);
+      } else {
+        replacement = pickAlternateQuestionForTier(
+          question.id,
+          question.tier,
+          toBaseQuizCategory(topicFilter),
+          exclude
+        );
+      }
+    } else {
+      replacement = pickAlternateQuestionForTier(
+        question.id,
+        question.tier,
+        toBaseQuizCategory(topicFilter),
+        exclude
+      );
+    }
+
     setSwappedQuestion(replacement);
     setEliminatedOpts([]);
     setSelectedOpt(null);
@@ -1560,13 +1672,29 @@ export default function QuizPage() {
     setUsedLifelines((u) => ({ ...u, tabdeeli: true }));
     playQuizSfx("lifeline", muted);
     pushToast(ui.lifelineSwitch, `${ui.tierLabel} ${question.tier}`, "violet");
-  };
+  }, [
+    deck,
+    isLocking,
+    muted,
+    outcome,
+    pushToast,
+    question.id,
+    question.tier,
+    topicFilter,
+    totalSeconds,
+    ui.lifelineSwitch,
+    ui.tierLabel,
+    usedLifelines.tabdeeli,
+    vault.seenQuestionIds,
+  ]);
 
-  // Lifeline 5: Double Chance (Unlocked at Tier 5 Milestone)
+  // Lifeline 5: Double Chance (Unlocked at Tier 5 Milestone; disabled if 50:50 already removed 2 options on this question)
+  const doubleDipBlockedByNisf = eliminatedOpts.length >= 2;
   const triggerDoubleDip = () => {
     if (
       !doubleDipUnlocked ||
       usedLifelines.doubleDip ||
+      doubleDipBlockedByNisf ||
       outcome !== "playing" ||
       isLocking
     ) {
@@ -1704,7 +1832,7 @@ export default function QuizPage() {
     ).toLocaleString()} XP`;
     navigator.clipboard?.writeText(text).then(() => {
       setCopiedScore(true);
-      setTimeout(() => setCopiedScore(false), 2000);
+      scheduleStageTimer(() => setCopiedScore(false), 2000);
     });
   };
 
@@ -2258,6 +2386,7 @@ export default function QuizPage() {
                   {ui.fffPromptSubtitle}
                 </p>
                 <h2
+                  data-no-translate="true"
                   className="text-lg sm:text-xl font-bold mt-1.5"
                   style={{ color: "var(--text-primary)" }}
                 >
@@ -2277,7 +2406,10 @@ export default function QuizPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div
+              data-no-translate="true"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
               {fffChallenge.items.map((item, idx) => {
                 const orderPos = fffPickOrder.indexOf(idx);
                 const picked = orderPos !== -1;
@@ -2348,7 +2480,11 @@ export default function QuizPage() {
                     </>
                   )}
                 </div>
-                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                <p
+                  data-no-translate="true"
+                  className="text-xs"
+                  style={{ color: "var(--text-secondary)" }}
+                >
                   {fffChallenge.explanation}
                 </p>
               </motion.div>
@@ -2416,58 +2552,57 @@ export default function QuizPage() {
                 className="flex sm:grid sm:grid-cols-5 gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pb-2.5 sm:pb-4 border-b"
                 style={{ borderColor: "var(--border-hairline)" }}
               >
-                {[
+                {([
                   {
-                    id: "nisf",
+                    id: "nisf" as const,
                     label: ui.lifeline5050,
                     sub: "",
                     icon: Split,
                     used: usedLifelines.nisf,
                     locked: false,
                     activeNow: false,
-                    onClick: triggerNisf,
                   },
                   {
-                    id: "ishara",
+                    id: "ishara" as const,
                     label: ui.lifelineHint,
                     sub: "",
                     icon: PhoneCall,
                     used: usedLifelines.ishara,
                     locked: false,
                     activeNow: isharaRinging,
-                    onClick: triggerIshara,
                   },
                   {
-                    id: "poll",
+                    id: "poll" as const,
                     label: ui.lifelinePoll,
                     sub: "",
                     icon: Users,
                     used: usedLifelines.poll,
                     locked: false,
                     activeNow: false,
-                    onClick: triggerPoll,
                   },
                   {
-                    id: "tabdeeli",
+                    id: "tabdeeli" as const,
                     label: ui.lifelineSwitch,
                     sub: "",
                     icon: Shuffle,
                     used: usedLifelines.tabdeeli,
                     locked: false,
                     activeNow: false,
-                    onClick: triggerTabdeeli,
                   },
                   {
-                    id: "doubleDip",
+                    id: "doubleDip" as const,
                     label: ui.lifelineDouble,
-                    sub: doubleDipUnlocked ? "2x" : `${ui.tierLabel} 5`,
+                    sub: !doubleDipUnlocked
+                      ? `${ui.tierLabel} 5`
+                      : doubleDipBlockedByNisf
+                      ? "Blocked (50/50)"
+                      : "2x",
                     icon: ShieldAlert,
                     used: usedLifelines.doubleDip,
-                    locked: !doubleDipUnlocked,
+                    locked: !doubleDipUnlocked || doubleDipBlockedByNisf,
                     activeNow: doubleDipActive,
-                    onClick: triggerDoubleDip,
                   },
-                ].map((lf) => {
+                ]).map((lf) => {
                   const Icon = lf.icon;
                   return (
                     <motion.button
@@ -2478,7 +2613,13 @@ export default function QuizPage() {
                       disabled={
                         lf.used || lf.locked || outcome !== "playing" || isLocking
                       }
-                      onClick={lf.onClick}
+                      onClick={() => {
+                        if (lf.id === "nisf") triggerNisf();
+                        else if (lf.id === "ishara") triggerIshara();
+                        else if (lf.id === "poll") triggerPoll();
+                        else if (lf.id === "tabdeeli") triggerTabdeeli();
+                        else if (lf.id === "doubleDip") triggerDoubleDip();
+                      }}
                       className={`relative px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-2xl border flex items-center gap-1.5 sm:gap-2 text-start cursor-pointer shrink-0 transition-all disabled:opacity-35 ${
                         lf.activeNow ? "ring-2 ring-amber-400 animate-pulse" : ""
                       }`}
@@ -2742,7 +2883,10 @@ export default function QuizPage() {
                       {ui.tierLabel} {question.tier} ·{" "}
                       {getQuestionCategoryLabel(question.category)}
                     </div>
-                    <h2 className="text-base sm:text-xl font-bold leading-snug text-white">
+                    <h2
+                      data-no-translate="true"
+                      className="text-base sm:text-xl font-bold leading-snug text-white"
+                    >
                       {question.question}
                     </h2>
                   </div>
@@ -2798,6 +2942,7 @@ export default function QuizPage() {
                         {ui.lifelineHint}
                       </div>
                       <p
+                        data-no-translate="true"
                         className="leading-relaxed"
                         style={{ color: "var(--text-primary)" }}
                       >
@@ -2869,6 +3014,7 @@ export default function QuizPage() {
               {/* 2x2 STAGE OPTION PODS */}
               <motion.div
                 key={`opts-${question.id}`}
+                data-no-translate="true"
                 initial="hidden"
                 animate="visible"
                 variants={{

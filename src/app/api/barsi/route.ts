@@ -33,6 +33,7 @@ export async function POST(req: Request) {
     const action = body?.action || "upsert";
 
     if (action === "upsert") {
+      if (!actor) throw new BackendError("Sign in to save Barsi records on the server.", 401);
       await opUpsertBarsi(db, actor, body);
     } else if (action === "gift") {
       await opLogBarsiGift(db, actor, {
@@ -46,6 +47,7 @@ export async function POST(req: Request) {
         barsiId: String(body.barsiId || ""),
         paraNumber: Number(body.paraNumber),
         readerName: body.readerName,
+        action: body.paraAction,
       });
     } else {
       throw new BackendError("Unsupported barsi action.", 400);
@@ -63,6 +65,7 @@ export async function POST(req: Request) {
 export async function DELETE(req: Request) {
   try {
     const { db, actor } = await getRequestContext(req);
+    if (!actor) throw new BackendError("Authentication required to delete Barsi records.", 401);
     const id = new URL(req.url).searchParams.get("id") || "";
     await opDeleteBarsi(db, actor, id);
     await persistServerDatabase(db);

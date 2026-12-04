@@ -22,8 +22,10 @@ import {
   Sliders,
   Calendar,
   Megaphone,
+  Shield,
+  Plus,
 } from "lucide-react";
-import { useApp } from "@/lib/store";
+import { useApp, useLiveClock } from "@/lib/store";
 import { formatCountdown, formatTime } from "@/lib/prayer-engine";
 import { getEventsForHijri, getUpcomingEvents } from "@/lib/hijri";
 import {
@@ -60,9 +62,18 @@ function parseRef(ref: string): { surahNum: number; ayahNum: number } {
   };
 }
 
+/** Isolated 1Hz countdown ticker so the Dashboard itself never re-renders every second. */
+function LiveCountdown({ target }: { target: Date }) {
+  const tick = useLiveClock();
+  return (
+    <span data-live-clock="true" className="tabular-nums">
+      {formatCountdown(target, tick)}
+    </span>
+  );
+}
+
 export default function DashboardPage() {
   const {
-    now,
     lang,
     city,
     hijri,
@@ -72,15 +83,18 @@ export default function DashboardPage() {
     tasbihTotalToday,
     tasbihTarget,
     activeLitanyId,
+    incrementTasbih,
     quranVersesToday,
     bestQuizTier,
     lastQuranRef,
     sajdaCompleted,
     allAuliya,
     user,
+    authUser,
     weather,
     rings,
     streakDays,
+    qazaShieldAvailable,
     backend,
     dynamicCalendarEvents,
     claimedQuestsToday,
@@ -91,6 +105,7 @@ export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<"surah" | "para" | "page" | "hijb">("surah");
   const [searchQuery, setSearchQuery] = useState("");
 
+  const isStaff = Boolean(authUser && authUser.role !== "member");
   const lastReadParsed = useMemo(() => parseRef(lastQuranRef || "1:1"), [lastQuranRef]);
   const lastReadSurah = useMemo(
     () => SURAH_LIST.find((s) => s.number === lastReadParsed.surahNum) ?? SURAH_LIST[0],
@@ -112,7 +127,6 @@ export default function DashboardPage() {
   const fardCompletedCount = Object.values(salahToday).filter((v) => v !== "none").length;
   const sunnahCompletedCount = Object.values(sunnahChecks).filter(Boolean).length;
 
-  // Clean localized module launcher items
   const enabledModules = useMemo(() => {
     return backend.modules
       .filter((m) => m.enabled)
@@ -122,7 +136,7 @@ export default function DashboardPage() {
         let liveSubtitle = getModuleSubtitle(lang, m.id, m.subtitleTemplate);
 
         if (m.id === "quran") {
-          liveSubtitle = `${t(lang, "pageLabel")} ${lastReadSurah.startPage} • ${lastReadSurah.englishName}`;
+          liveSubtitle = `${lastReadSurah.englishName} • ${t(lang, "ayahNo")} ${lastReadParsed.ayahNum}`;
         } else if (m.id === "prayer") {
           liveSubtitle = `${fardCompletedCount}/5 • ${t(lang, "qiblaBearing")} ${schedule.qiblaBearing}°`;
         } else if (m.id === "tasbih") {
@@ -145,8 +159,8 @@ export default function DashboardPage() {
   }, [
     backend.modules,
     lang,
-    lastReadSurah.startPage,
     lastReadSurah.englishName,
+    lastReadParsed.ayahNum,
     fardCompletedCount,
     schedule.qiblaBearing,
     tasbihTotalToday,
@@ -243,7 +257,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* 1. Calm Editorial Greeting Header (Single-Row Compact on Mobile) */}
+      {/* 1. Calm Editorial Greeting Header */}
       <div className="flex items-end justify-between gap-2 pt-0.5">
         <div className="space-y-0.5 min-w-0">
           <p className="text-xs sm:text-sm font-medium truncate" style={{ color: "var(--text-muted)" }}>
@@ -251,7 +265,7 @@ export default function DashboardPage() {
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-lg sm:text-[28px] font-bold tracking-tight truncate">
-              {user ? user.name : "Tanvir Ahassan"}
+              {user ? user.name : t(lang, "guestMode")}
             </h1>
             {streakDays > 0 && (
               <span
@@ -264,20 +278,26 @@ export default function DashboardPage() {
                 </span>
               </span>
             )}
+            {qazaShieldAvailable && (
+              <span className="badge-pill badge-emerald text-[10px] sm:text-[11px] shrink-0">
+                <Shield className="w-3 h-3" />
+                <span>{t(lang, "qazaShieldActive")}</span>
+              </span>
+            )}
           </div>
         </div>
 
         <div className="text-end text-[11px] sm:text-xs shrink-0" style={{ color: "var(--text-muted)" }}>
           <div className="font-semibold text-xs sm:text-sm" style={{ color: "var(--text-primary)" }}>
-            {hijri.day} {localizedHijriMonth} {hijri.year} AH
+            {hijri.day} {localizedHijriMonth} {hijri.year} {t(lang, "ahSuffix")}
           </div>
           <div className="mt-0.5">{localizedWeekday}</div>
         </div>
       </div>
 
-      {/* 2. Dual Atmospheric Hero Cards (Compact on Mobile, Lush on Desktop) */}
+      {/* 2. Dual Atmospheric Hero Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-4">
-        {/* Next Prayer Twilight Mosque Card (Image 2 Style) */}
+        {/* Next Prayer Twilight Mosque Card */}
         <motion.div
           whileHover={{ y: -2 }}
           transition={{ type: "spring", stiffness: 360, damping: 28 }}
@@ -287,7 +307,6 @@ export default function DashboardPage() {
             href="/prayer"
             className="twilight-hero-card p-4 sm:p-6 relative overflow-hidden flex flex-col items-center justify-center text-center min-h-[122px] sm:min-h-[178px] group h-full"
           >
-            {/* Atmospheric Moon, Clouds & Mosque Horizon Artwork */}
             <svg
               aria-hidden="true"
               viewBox="0 0 520 210"
@@ -305,31 +324,18 @@ export default function DashboardPage() {
                   <stop offset="100%" stopColor="#080B1E" stopOpacity="0.94" />
                 </linearGradient>
               </defs>
-              {/* Soft Moon & Glow */}
               <circle cx="395" cy="58" r="76" fill="url(#heroMoonHalo)" />
               <circle cx="395" cy="58" r="22" fill="#FFFDF7" opacity="0.88" />
-              {/* Subtle Stars */}
               <circle cx="88" cy="36" r="1.5" fill="#FFFFFF" opacity="0.65" />
               <circle cx="142" cy="54" r="1.2" fill="#FFFFFF" opacity="0.45" />
               <circle cx="290" cy="30" r="1.6" fill="#FFFFFF" opacity="0.55" />
               <circle cx="462" cy="42" r="1.3" fill="#FFFFFF" opacity="0.5" />
-              {/* Drifting Twilight Clouds */}
-              <path
-                d="M30 92 Q58 76 86 90 Q112 80 136 94 Z"
-                fill="#FFFFFF"
-                opacity="0.08"
-              />
-              <path
-                d="M320 86 Q348 70 378 84 Q405 74 432 88 Z"
-                fill="#FFFFFF"
-                opacity="0.1"
-              />
-              {/* Mosque Domes & Minarets Silhouette */}
+              <path d="M30 92 Q58 76 86 90 Q112 80 136 94 Z" fill="#FFFFFF" opacity="0.08" />
+              <path d="M320 86 Q348 70 378 84 Q405 74 432 88 Z" fill="#FFFFFF" opacity="0.1" />
               <path
                 d="M0 210 L0 172 L36 172 L36 118 L41 96 L46 118 L46 172 L86 172 Q118 136 150 172 L196 172 L196 150 Q260 96 324 150 L324 172 L368 172 Q400 136 432 172 L472 172 L472 118 L477 96 L482 118 L482 172 L520 172 L520 210 Z"
                 fill="url(#mosqueSil)"
               />
-              {/* Lit Sanctuary Arch Windows */}
               <rect x="246" y="162" width="7" height="14" rx="3.5" fill="#F9B091" opacity="0.45" />
               <rect x="258" y="160" width="8" height="16" rx="4" fill="#F9B091" opacity="0.6" />
               <rect x="271" y="162" width="7" height="14" rx="3.5" fill="#F9B091" opacity="0.45" />
@@ -337,15 +343,24 @@ export default function DashboardPage() {
 
             <div className="relative z-10 space-y-0.5 sm:space-y-1">
               <div className="text-xs sm:text-sm font-medium text-white/85">
-                {nextPrayerName}
+                {nextPrayerName} • {t(lang, "jamaatTime")}
               </div>
               <div className="text-2xl sm:text-[38px] font-bold tracking-tight tabular-nums text-white leading-tight">
-                {formatTime(schedule.nextPrayer.jamaatTime)}
+                {formatTime(schedule.nextPrayer.jamaatTime, city.tz)}
               </div>
               <div className="inline-flex flex-wrap items-center justify-center gap-1.5 text-[11px] sm:text-xs text-white/90 pt-0.5">
-                <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>
-                  {city.name} • {t(lang, "inTimePrefix")} {formatCountdown(schedule.nextPrayer.jamaatTime, now)}
+                <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[10px] sm:text-[11px] font-medium tabular-nums">
+                  {t(lang, "azanTime")} {formatTime(schedule.nextPrayer.azanTime, city.tz)}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    {city.name} • {t(lang, "inTimePrefix")}{" "}
+                    <LiveCountdown target={schedule.nextPrayer.jamaatTime} />
+                  </span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums">
+                  {t(lang, "qiblaBearing")} {schedule.qiblaBearing}°
                 </span>
                 {weather && (
                   <span className="px-2 py-0.5 rounded-full bg-white/15 text-white text-[10px] sm:text-[11px] font-semibold tabular-nums">
@@ -357,17 +372,16 @@ export default function DashboardPage() {
           </Link>
         </motion.div>
 
-        {/* Last Read Open Mushaf Card (Image 1 & Image 2 Style) */}
+        {/* Last Read Open Mushaf Card */}
         <motion.div
           whileHover={{ y: -2 }}
           transition={{ type: "spring", stiffness: 360, damping: 28 }}
           className="lg:col-span-6 order-2 lg:order-1"
         >
           <Link
-            href={`/quran?surah=${lastReadSurah.number}&page=${lastReadSurah.startPage}`}
+            href={`/quran?surah=${lastReadSurah.number}&ayah=${lastReadParsed.ayahNum}`}
             className="quran-gradient-card p-4 sm:p-6 relative overflow-hidden flex flex-col justify-between min-h-[118px] sm:min-h-[178px] group h-full"
           >
-            {/* Soft Ambient Wave Contours */}
             <svg
               aria-hidden="true"
               viewBox="0 0 400 180"
@@ -378,7 +392,6 @@ export default function DashboardPage() {
               <path d="M0 152 Q150 118 280 152 T400 138 L400 180 L0 180 Z" fill="#2E1065" opacity="0.28" />
             </svg>
 
-            {/* Sculpted Open Quran on Rehal Artwork */}
             <svg
               aria-hidden="true"
               viewBox="0 0 230 165"
@@ -400,27 +413,27 @@ export default function DashboardPage() {
               <path d="M126 80 Q152 67 178 78" stroke="#A855F7" strokeWidth="2" fill="none" strokeLinecap="round" />
             </svg>
 
-            <div className="relative z-10 inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-medium text-white/95">
+            <div className="relative z-10 inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-medium opacity-95">
               <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>{t(lang, "lastRead")}</span>
             </div>
 
             <div className="relative z-10 mt-1.5 sm:mt-3 max-w-[70%] sm:max-w-[65%]">
               <div className="flex items-baseline gap-2">
-                <h2 className="text-base sm:text-xl font-bold tracking-tight text-white truncate">
+                <h2 className="text-base sm:text-xl font-bold tracking-tight truncate">
                   {lastReadSurah.englishName}
                 </h2>
-                <span className="font-arabic text-sm sm:text-base text-white/90 hidden sm:inline">
+                <span className="font-arabic text-sm sm:text-base opacity-90 hidden sm:inline">
                   {lastReadSurah.name}
                 </span>
               </div>
-              <p className="text-[11px] sm:text-xs text-white/85 mt-0.5 sm:mt-1">
-                {t(lang, "ayahNo")} {lastReadParsed.ayahNum} • {t(lang, "pageLabel")} {lastReadSurah.startPage}
+              <p className="text-[11px] sm:text-xs opacity-85 mt-0.5 sm:mt-1">
+                {t(lang, "ayahNo")} {lastReadParsed.ayahNum} • {t(lang, "navQuran")} {lastReadSurah.number}:{lastReadParsed.ayahNum}
               </p>
             </div>
 
             <div className="relative z-10 mt-2 sm:mt-3.5">
-              <span className="inline-flex items-center gap-1 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-black/20 backdrop-blur-xs text-white">
+              <span className="inline-flex items-center gap-1 px-3 py-1 sm:px-3.5 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-black/20 backdrop-blur-xs">
                 <span>{t(lang, "continueJourney")}</span>
                 <ChevronRight className="w-3.5 h-3.5 rtl-mirror" />
               </span>
@@ -429,10 +442,10 @@ export default function DashboardPage() {
         </motion.div>
       </div>
 
-      {/* Timely Companion Strip (Only renders on sacred events, Jumu'ah, or pre-Salah window) */}
+      {/* Timely Companion Strip (Makruh alert #1 priority) */}
       <RafiqBar />
 
-      {/* 3. Clean Uncluttered Sanctuary Spaces Launcher (2-Col on Mobile so all modules fit 1 screen) */}
+      {/* 3. Sanctuary Spaces Launcher + Quick-Tap Tasbih */}
       <section className="space-y-2.5 sm:space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -444,18 +457,39 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <Link
-            href="/admin"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold border transition-opacity hover:opacity-90 shrink-0"
-            style={{
-              borderColor: "var(--border-hairline)",
-              backgroundColor: "var(--bg-surface)",
-              color: "var(--text-muted)",
-            }}
-          >
-            <Sliders className="w-3.5 h-3.5" style={{ color: "var(--accent-primary)" }} />
-            <span>{t(lang, "customizeModules")}</span>
-          </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => incrementTasbih(1)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold border cursor-pointer transition-transform active:scale-95"
+              style={{
+                borderColor: "var(--border-hairline)",
+                backgroundColor: "var(--accent-soft)",
+                color: "var(--accent-primary)",
+              }}
+              title={`${t(lang, "quickTasbih")}: ${activeLitany.name}`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="tabular-nums">
+                {t(lang, "tasbihTabCounter")} ({tasbihTotalToday}/{tasbihTarget})
+              </span>
+            </button>
+
+            {isStaff && (
+              <Link
+                href="/admin"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full text-[11px] sm:text-xs font-semibold border transition-opacity hover:opacity-90 shrink-0"
+                style={{
+                  borderColor: "var(--border-hairline)",
+                  backgroundColor: "var(--bg-surface)",
+                  color: "var(--text-muted)",
+                }}
+              >
+                <Sliders className="w-3.5 h-3.5" style={{ color: "var(--accent-primary)" }} />
+                <span>{t(lang, "customizeModules")}</span>
+              </Link>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
@@ -473,7 +507,7 @@ export default function DashboardPage() {
                     style={{
                       backgroundImage: mod.featured ? "var(--gradient-brand)" : undefined,
                       backgroundColor: mod.featured ? undefined : "var(--accent-soft)",
-                      color: mod.featured ? "#ffffff" : "var(--accent-primary)",
+                      color: mod.featured ? "var(--gradient-brand-ink)" : "var(--accent-primary)",
                     }}
                   >
                     <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -512,7 +546,7 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* 4. Hairline-Divided Today's Devotions & Sacred Hijri Remembrances (Zero Nested Box Clutter) */}
+      {/* 4. Hairline-Divided Today's Devotions & Sacred Hijri Remembrances */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Today's Devotions + Spiritual Rings */}
         <div className="lg:col-span-7 bento-card p-5 space-y-3">
@@ -527,13 +561,22 @@ export default function DashboardPage() {
             <div className="flex items-center gap-3">
               <div className="hidden sm:block text-end text-[11px] space-y-0.5" style={{ color: "var(--text-muted)" }}>
                 <div>
-                  <span className="font-semibold text-emerald-400 tabular-nums">{rings.salah}%</span> {t(lang, "salahRing")}
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    {rings.salah}%
+                  </span>{" "}
+                  {t(lang, "salahRing")}
                 </div>
                 <div>
-                  <span className="font-semibold text-cyan-400 tabular-nums">{rings.ilm}%</span> {t(lang, "ilmRing")}
+                  <span className="font-semibold text-sky-700 dark:text-sky-400 tabular-nums">
+                    {rings.ilm}%
+                  </span>{" "}
+                  {t(lang, "ilmRing")}
                 </div>
                 <div>
-                  <span className="font-semibold text-amber-400 tabular-nums">{rings.dhikr}%</span> {t(lang, "dhikrRing")}
+                  <span className="font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                    {rings.dhikr}%
+                  </span>{" "}
+                  {t(lang, "dhikrRing")}
                 </div>
               </div>
               <ActivityRings salah={rings.salah} ilm={rings.ilm} dhikr={rings.dhikr} size={64} />
@@ -541,7 +584,7 @@ export default function DashboardPage() {
           </div>
 
           <div className="divide-y" style={{ borderColor: "var(--border-hairline)" }}>
-            {activeQuests.slice(0, 4).map((q) => (
+            {activeQuests.map((q) => (
               <div
                 key={q.id}
                 className="py-3 first:pt-1 last:pb-0 flex items-center justify-between gap-3 text-xs"
@@ -638,14 +681,17 @@ export default function DashboardPage() {
                       color: isBarsi ? "var(--accent-primary)" : "var(--accent-gold)",
                     }}
                   >
-                    {ev.day} {evMonthName.split(" ")[0]}
+                    {ev.day} {evMonthName}
                   </span>
                 </Link>
               );
             })}
           </div>
 
-          <div className="grid grid-cols-2 gap-2 pt-2 border-t text-xs font-semibold" style={{ borderColor: "var(--border-hairline)" }}>
+          <div
+            className={`grid gap-2 pt-2 border-t text-xs font-semibold ${isStaff ? "grid-cols-2" : "grid-cols-1"}`}
+            style={{ borderColor: "var(--border-hairline)" }}
+          >
             <Link
               href="/barsi"
               className="py-2 px-3 rounded-xl border text-center hover:opacity-90 truncate"
@@ -656,17 +702,19 @@ export default function DashboardPage() {
             >
               {t(lang, "addFamilyBarsi")}
             </Link>
-            <Link
-              href="/admin"
-              className="py-2 px-3 rounded-xl border text-center hover:opacity-90 truncate"
-              style={{
-                borderColor: "var(--border-hairline)",
-                backgroundColor: "var(--bg-elevated)",
-                color: "var(--accent-primary)",
-              }}
-            >
-              {t(lang, "addUrsSaint")}
-            </Link>
+            {isStaff && (
+              <Link
+                href="/admin"
+                className="py-2 px-3 rounded-xl border text-center hover:opacity-90 truncate"
+                style={{
+                  borderColor: "var(--border-hairline)",
+                  backgroundColor: "var(--bg-elevated)",
+                  color: "var(--accent-primary)",
+                }}
+              >
+                {t(lang, "addUrsSaint")}
+              </Link>
+            )}
           </div>
         </div>
       </section>

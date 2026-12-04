@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" role="img" aria-label="Architectural illustration of Dargah Hazrat Nizamuddin Auliya, Delhi">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E0B1A"/>
+      <stop offset="55%" stop-color="#4A1937"/>
+      <stop offset="100%" stop-color="#7C2D3F"/>
+    </linearGradient>
+    <linearGradient id="sandstone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#B9483B"/>
+      <stop offset="100%" stop-color="#7F2921"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#sky)"/>
+  <circle cx="910" cy="145" r="70" fill="#FDBA74" opacity="0.16"/>
+  <circle cx="910" cy="145" r="32" fill="#FEF3C7" opacity="0.9"/>
+  <!-- Red Sandstone Jama'at Khana Wing -->
+  <rect x="170" y="360" width="230" height="165" fill="url(#sandstone)"/>
+  <path d="M210 360 Q285 280 360 360 Z" fill="#9E372B"/>
+  <path d="M240 525 L240 435 Q285 398 330 435 L330 525 Z" fill="#2A0F1A"/>
+  <!-- White Marble Nizamuddin Sanctum -->
+  <rect x="430" y="335" width="380" height="190" rx="6" fill="#FAF6EE"/>
+  <!-- Iconic Fluted White & Black-Striped Onion Dome -->
+  <path d="M495 335 C490 215 545 162 620 144 C695 162 750 215 745 335 Z" fill="#FFFFFF"/>
+  <path d="M555 335 C555 225 585 170 620 148" fill="none" stroke="#1F2937" stroke-width="5" opacity="0.55"/>
+  <path d="M685 335 C685 225 655 170 620 148" fill="none" stroke="#1F2937" stroke-width="5" opacity="0.55"/>
+  <line x1="620" y1="96" x2="620" y2="148" stroke="#FBBF24" stroke-width="5"/>
+  <!-- Marble Jali Arches -->
+  <path d="M555 525 L555 415 Q620 360 685 415 L685 525 Z" fill="#2A1224"/>
+  <path d="M455 525 L455 440 Q495 405 535 440 L535 525 Z" fill="#3B1A33"/>
+  <path d="M705 525 L705 440 Q745 405 785 440 L785 525 Z" fill="#3B1A33"/>
+  <!-- Courtyard Pavilion -->
+  <rect x="840" y="385" width="190" height="140" fill="#EDE6D8"/>
+  <path d="M870 385 Q935 322 1000 385 Z" fill="#FAF6EE"/>
+  <rect x="0" y="525" width="1200" height="150" fill="#1F0D1D"/>
+  <text x="600" y="618" text-anchor="middle" fill="#FDE68A" font-family="Georgia, serif" font-size="27" letter-spacing="2">DARGAH NIZAMUDDIN AULIYA • DELHI SHARIF (ARCHITECTURAL ARTWORK)</text>
+</svg>

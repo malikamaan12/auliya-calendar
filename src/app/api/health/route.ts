@@ -9,18 +9,14 @@ export async function GET() {
     madhhab: "Hanafi (Mithlayn)",
     rbacRoles: ["super_admin", "editor", "creator", "member"],
     counts: {
-      users: db.users.length,
-      auliyaProfiles: db.auliyaRecords.length,
-      ursEvents: db.ursEvents.length,
-      barsiRecords: db.barsiRecords.length,
+      auliyaProfiles: db.auliyaRecords.filter((a) => a.status === "Published").length,
+      ursEvents: db.ursEvents.filter((u) => u.status === "Published").length,
       modules: db.modules.length,
-      auditLogs: db.auditLogs.length,
     },
     security: {
-      asvsLevel: 2,
-      passwordHashing: "PBKDF2/SHA-256-Salted",
+      passwordHashing: "PBKDF2-SHA256-100k",
       auditIntegrity: "SHA-256-Chained",
-      zakatEncryption: "AES-256-GCM",
+      sessionTransport: "HttpOnly-Cookie+Bearer",
     },
     timestamp: new Date().toISOString(),
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -40,11 +40,14 @@ import { useApp } from "@/lib/store";
 import { getLangMeta, getModuleSubtitle, LANGUAGES, LangCode, t, tp } from "@/lib/i18n";
 import { SANCTUARY_THEMES, ThemeId } from "@/lib/themes";
 import { ModuleIconKey, RBAC_ROLES, UserRole } from "@/lib/backend-types";
+import { isDemoAuthEnabled } from "@/lib/backend-core";
+import { assetUrl } from "@/lib/assets";
 import {
   GeocodedLocation,
   getAllWorldTimezones,
   getAqiCategory,
   getTimezoneOffsetInfo,
+  normalizeTimezoneId,
   searchWorldLocations,
 } from "@/lib/location-weather";
 
@@ -82,13 +85,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     loginAccount,
     switchDemoRole,
     logoutAccount,
+    signOutUser,
     updateMyAccount,
     totalXp,
     currentRank,
     rankProgressPct,
     xpToast,
     streakDays,
-    hydrated,
   } = useApp();
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -101,21 +104,71 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [emailInput, setEmailInput] = useState("");
   const [passwordInput, setPasswordInput] = useState("");
   const [cityInput, setCityInput] = useState("");
-  const [requestedRole, setRequestedRole] = useState<"member" | "creator">("member");
   const [authBusy, setAuthBusy] = useState(false);
   const [authErr, setAuthErr] = useState<string | null>(null);
   const [profileTitleInput, setProfileTitleInput] = useState("");
+  const [profileFeedback, setProfileFeedback] = useState<string | null>(null);
 
-  // Global City Search inside Drawer
+  // Global City Search inside Drawer (debounced + AbortController)
   const [locQuery, setLocQuery] = useState("");
   const [locResults, setLocResults] = useState<GeocodedLocation[]>([]);
   const [searchingLoc, setSearchingLoc] = useState(false);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  const demoAllowed = isDemoAuthEnabled() && backend.backendMode !== "supabase";
+  const canSelfRegister = backend.platformSettings.allowSelfRegistration;
+  const isStaffUser = Boolean(authUser && authUser.role !== "member");
 
   const isDashboard = pathname === "/" || pathname === "";
   const activeLangMeta = useMemo(() => getLangMeta(lang), [lang]);
 
-  const allTimezones = useMemo(() => getAllWorldTimezones(), []);
-  const activeTz = city.tz || "UTC";
+  // Register offline-first PWA Service Worker once on client mount
+  useEffect(() => {
+    if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
+    navigator.serviceWorker.register(assetUrl("/sw.js")).catch(() => undefined);
+  }, []);
+
+  // Global Escape key handler for open modals/drawers
+  useEffect(() => {
+    if (!themeModalOpen && !switcherOpen && !authModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setThemeModalOpen(false);
+        setSwitcherOpen(false);
+        setAuthModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [themeModalOpen, switcherOpen, authModalOpen]);
+
+  // Cleanup pending search debounce & fetch on unmount
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+      if (searchAbortRef.current) searchAbortRef.current.abort();
+    };
+  }, []);
+
+  const activeTz = normalizeTimezoneId(city.tz) || "UTC";
+  // Lazily enumerate 400+ IANA timezones only when the location drawer is opened
+  const allTimezones = useMemo(() => {
+    if (!switcherOpen) return [];
+    const list = getAllWorldTimezones();
+    if (!list.some((item) => item.tz === activeTz)) {
+      const off = getTimezoneOffsetInfo(activeTz);
+      list.unshift({
+        tz: activeTz,
+        region: activeTz.split("/")[0] || "Global",
+        cityLabel: (activeTz.split("/").pop() || activeTz).replace(/_/g, " "),
+        utcOffsetLabel: off.label,
+        offsetMinutes: off.minutes,
+      });
+    }
+    return list;
+  }, [switcherOpen, activeTz]);
+
   const activeTzOffset = useMemo(() => getTimezoneOffsetInfo(activeTz).label, [activeTz]);
   const aqiMeta = useMemo(() => getAqiCategory(weather?.usAqi ?? null), [weather?.usAqi]);
 
@@ -159,21 +212,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     (item) => item.href !== "/" && pathname.startsWith(item.href)
   );
 
-  const handleSearchLocations = async (q: string) => {
+  const handleSearchLocations = (q: string) => {
     setLocQuery(q);
+    if (searchDebounceRef.current) clearTimeout(searchDebounceRef.current);
+    if (searchAbortRef.current) searchAbortRef.current.abort();
+
     if (q.trim().length < 2) {
       setLocResults([]);
+      setSearchingLoc(false);
       return;
     }
+
     setSearchingLoc(true);
-    try {
-      const found = await searchWorldLocations(q);
-      setLocResults(found);
-    } catch {
-      setLocResults([]);
-    } finally {
-      setSearchingLoc(false);
-    }
+    searchDebounceRef.current = setTimeout(async () => {
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+      try {
+        const found = await searchWorldLocations(q, controller.signal);
+        if (!controller.signal.aborted) {
+          setLocResults(found);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setLocResults([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearchingLoc(false);
+        }
+      }
+    }, 280);
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -182,12 +250,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setAuthBusy(true);
     try {
       if (authTab === "register") {
+        if (!canSelfRegister) {
+          throw new Error("New self-registrations are currently paused by the administrator.");
+        }
         await registerAccount({
           name: nameInput,
           email: emailInput,
           password: passwordInput,
           city: cityInput || city.name,
-          requestedRole,
+          requestedRole: "member",
         });
       } else {
         await loginAccount({
@@ -205,6 +276,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleQuickRoleSwitch = async (role: UserRole) => {
+    if (!demoAllowed) return;
     setAuthErr(null);
     setAuthBusy(true);
     try {
@@ -217,7 +289,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const handleUpdateTitle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileTitleInput.trim()) return;
+    setAuthErr(null);
+    setProfileFeedback(null);
+    setAuthBusy(true);
+    try {
+      await updateMyAccount({ title: profileTitleInput.trim() });
+      setProfileTitleInput("");
+      setProfileFeedback(tp(lang, "Saved"));
+    } catch (err) {
+      setAuthErr(err instanceof Error ? err.message : "Could not update profile title");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    setAuthErr(null);
+    setAuthBusy(true);
+    try {
+      await logoutAccount();
+      setAuthModalOpen(false);
+    } catch (err) {
+      setAuthErr(err instanceof Error ? err.message : "Sign out failed");
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const activeRoleMeta = authUser ? RBAC_ROLES[authUser.role] : null;
+  const authTabs = useMemo(() => {
+    const tabs: { id: "signin" | "register" | "demo"; label: string }[] = [
+      { id: "signin", label: t(lang, "signIn") },
+    ];
+    if (canSelfRegister) {
+      tabs.push({ id: "register", label: t(lang, "createAccount") });
+    }
+    if (demoAllowed) {
+      tabs.push({ id: "demo", label: tp(lang, "Curator / Creator") });
+    }
+    return tabs;
+  }, [lang, canSelfRegister, demoAllowed]);
 
   return (
     <div className="min-h-dvh flex flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] sm:pb-8 relative z-10">
@@ -233,12 +347,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full flex items-center gap-2 shadow-xl pointer-events-none"
             style={{
               backgroundImage: "var(--gradient-brand)",
-              color: "#ffffff",
+              color: "var(--gradient-brand-ink)",
             }}
             role="status"
             aria-live="polite"
           >
-            <Award className="w-4 h-4 shrink-0 text-amber-200" />
+            <Award className="w-4 h-4 shrink-0" />
             <span className="text-xs font-semibold">{tp(lang, xpToast.label)}</span>
           </motion.div>
         )}
@@ -295,7 +409,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {/* Right: Location Pill + Native Language/Theme Pill + Dark/Light + Avatar */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* Location & Weather Pill (Compact on mobile, expanded on desktop) */}
             <button
               type="button"
               onClick={() => setSwitcherOpen(true)}
@@ -330,7 +443,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </button>
 
-            {/* Prominent Native-Script Language & Palette Pill */}
             <button
               type="button"
               onClick={() => setThemeModalOpen(true)}
@@ -356,7 +468,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               />
             </button>
 
-            {/* Quick Dark/Light Toggle */}
             <button
               type="button"
               onClick={toggleDarkLight}
@@ -374,15 +485,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </button>
 
-            {/* Sleek User Avatar Pill */}
             <button
               type="button"
-              onClick={() => setAuthModalOpen(true)}
+              onClick={() => {
+                setAuthErr(null);
+                setProfileFeedback(null);
+                setAuthModalOpen(true);
+              }}
               aria-label={user ? user.name : t(lang, "signIn")}
-              className="h-9 ps-1 pe-1 sm:pe-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold text-white cursor-pointer shrink-0 shadow-sm"
-              style={{ backgroundImage: "var(--gradient-brand)" }}
+              className="h-9 ps-1 pe-1 sm:pe-3 rounded-full inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer shrink-0 shadow-sm"
+              style={{
+                backgroundImage: "var(--gradient-brand)",
+                color: "var(--gradient-brand-ink)",
+              }}
             >
-              <span className="w-7 h-7 rounded-full bg-black/25 flex items-center justify-center text-[11px] font-bold">
+              <span className="w-7 h-7 rounded-full bg-black/20 flex items-center justify-center text-[11px] font-bold">
                 {user ? user.name.slice(0, 1).toUpperCase() : <UserRound className="w-3.5 h-3.5" />}
               </span>
               <span className="hidden sm:inline max-w-[88px] truncate">
@@ -393,9 +510,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      {/* Main Module Canvas */}
+      {/* Main Module Canvas (rendered directly for fast SSR/FCP and SEO crawlability) */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-2.5 sm:py-6 flex flex-col">
-        {hydrated ? children : <PageSkeleton />}
+        {children}
       </main>
 
       {/* Mobile Bottom Dock Bar (Safe-area aware, ≥44px touch targets) */}
@@ -444,7 +561,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <PrayerAlerts />
       <LanguageBridge />
 
-      {/* 1. Language & Appearance Studio Modal (Language First!) */}
+      {/* 1. Language & Appearance Studio Modal */}
       <AnimatePresence>
         {themeModalOpen && (
           <motion.div
@@ -455,6 +572,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => setThemeModalOpen(false)}
           >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="theme-modal-title"
               initial={{ opacity: 0, y: 24, scale: 0.97 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 16, scale: 0.97 }}
@@ -464,7 +584,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg sm:text-xl font-bold">{t(lang, "themeStudio")}</h2>
+                  <h2 id="theme-modal-title" className="text-lg sm:text-xl font-bold">
+                    {t(lang, "themeStudio")}
+                  </h2>
                   <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
                     {activeLangMeta.nativeLabel} • {themeMeta.name}
                   </p>
@@ -480,7 +602,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </button>
               </div>
 
-              {/* 10 World Languages (Top Priority) */}
+              {/* 10 World Languages */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-semibold">
                   <span className="inline-flex items-center gap-1.5">
@@ -566,8 +688,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         </div>
                         {selected && (
                           <span
-                            className="w-6 h-6 rounded-full flex items-center justify-center text-white shrink-0"
-                            style={{ backgroundImage: "var(--gradient-brand)" }}
+                            className="w-6 h-6 rounded-full flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundImage: "var(--gradient-brand)",
+                              color: "var(--gradient-brand-ink)",
+                            }}
                           >
                             <Check className="w-3.5 h-3.5" />
                           </span>
@@ -593,6 +718,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => setSwitcherOpen(false)}
           >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="switcher-modal-title"
               initial={{ opacity: 0, y: 24 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 16 }}
@@ -601,7 +729,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-lg font-bold">{t(lang, "companionModules")}</h2>
+                  <h2 id="switcher-modal-title" className="text-lg font-bold">
+                    {t(lang, "companionModules")}
+                  </h2>
                   <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
                     {tp(lang, "Location & Timezone")}
                   </p>
@@ -649,7 +779,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </button>
                 </div>
 
-                {gpsError && <p className="text-[11px] text-amber-400">{gpsError}</p>}
+                {gpsError && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300">{gpsError}</p>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <div>
@@ -787,7 +919,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         style={{
                           backgroundImage: active ? "var(--gradient-brand)" : undefined,
                           backgroundColor: active ? undefined : "var(--bg-surface)",
-                          color: active ? "#ffffff" : "var(--accent-primary)",
+                          color: active ? "var(--gradient-brand-ink)" : "var(--accent-primary)",
                         }}
                       >
                         <Icon className="w-4 h-4" />
@@ -821,6 +953,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={() => setAuthModalOpen(false)}
           >
             <motion.div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="auth-modal-title"
               initial={{ opacity: 0, scale: 0.96, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 12 }}
@@ -840,14 +975,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <div className="space-y-4">
                   <div className="flex items-center gap-3.5">
                     <div
-                      className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-bold text-lg shadow-md"
-                      style={{ backgroundImage: "var(--gradient-brand)" }}
+                      className="w-12 h-12 rounded-2xl flex items-center justify-center font-bold text-lg shadow-md"
+                      style={{
+                        backgroundImage: "var(--gradient-brand)",
+                        color: "var(--gradient-brand-ink)",
+                      }}
                     >
                       <UserCheck className="w-6 h-6" />
                     </div>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-lg font-bold truncate">{authUser.name}</h2>
+                        <h2 id="auth-modal-title" className="text-lg font-bold truncate">
+                          {authUser.name}
+                        </h2>
                         {activeRoleMeta && (
                           <span
                             className="text-[10px] px-2 py-0.5 rounded-full font-semibold text-white"
@@ -862,6 +1002,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       </p>
                     </div>
                   </div>
+
+                  {authErr && (
+                    <div className="p-2.5 rounded-xl bg-red-500/12 border border-red-500/35 text-xs text-red-700 dark:text-red-300">
+                      {authErr}
+                    </div>
+                  )}
+                  {profileFeedback && (
+                    <div className="p-2 rounded-xl bg-emerald-500/12 border border-emerald-500/35 text-xs text-emerald-700 dark:text-emerald-300">
+                      {profileFeedback}
+                    </div>
+                  )}
 
                   {/* Journey Progress */}
                   <div
@@ -880,7 +1031,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         {totalXp.toLocaleString()} pts
                       </span>
                     </div>
-                    <div className="h-2 rounded-full overflow-hidden bg-black/25">
+                    <div className="h-2 rounded-full overflow-hidden bg-black/20">
                       <div
                         className="h-full rounded-full transition-all duration-500"
                         style={{
@@ -892,26 +1043,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
 
                   {/* Quick Edit Profile Title */}
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      if (!profileTitleInput.trim()) return;
-                      await updateMyAccount({ title: profileTitleInput.trim() });
-                      setProfileTitleInput("");
-                    }}
-                    className="flex gap-2 text-xs"
-                  >
+                  <form onSubmit={handleUpdateTitle} className="flex gap-2 text-xs">
                     <input
                       type="text"
                       value={profileTitleInput}
                       onChange={(e) => setProfileTitleInput(e.target.value)}
                       placeholder={authUser.title}
+                      maxLength={80}
                       className="flex-1 px-3 py-2 rounded-xl border bg-transparent outline-none"
                       style={{ borderColor: "var(--border-hairline)" }}
                     />
                     <button
                       type="submit"
-                      className="px-3.5 py-2 rounded-xl font-semibold border cursor-pointer"
+                      disabled={authBusy}
+                      className="px-3.5 py-2 rounded-xl font-semibold border cursor-pointer disabled:opacity-50"
                       style={{
                         borderColor: "var(--border-hairline)",
                         backgroundColor: "var(--bg-elevated)",
@@ -921,54 +1066,56 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </button>
                   </form>
 
-                  {/* Contributor Profile Switcher */}
-                  <div className="space-y-2 pt-1">
-                    <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
-                      {t(lang, "saveProgress")}
+                  {/* Demo Profile Switcher — ONLY rendered when explicitly enabled in local dev */}
+                  {demoAllowed && (
+                    <div className="space-y-2 pt-1">
+                      <div className="text-[11px] font-semibold" style={{ color: "var(--text-muted)" }}>
+                        Development Demo Role Switcher
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        {(["super_admin", "editor", "creator", "member"] as UserRole[]).map((r) => {
+                          const meta = RBAC_ROLES[r];
+                          const isCurrent = authUser.role === r;
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              disabled={authBusy}
+                              onClick={() => handleQuickRoleSwitch(r)}
+                              className="p-2.5 rounded-xl border text-start cursor-pointer transition-opacity hover:opacity-90"
+                              style={{
+                                borderColor: isCurrent ? meta.badgeColor : "var(--border-hairline)",
+                                backgroundColor: isCurrent ? "var(--accent-soft)" : "var(--bg-elevated)",
+                              }}
+                            >
+                              <div className="font-bold flex items-center justify-between">
+                                <span>{tp(lang, meta.label)}</span>
+                                {isCurrent && <Check className="w-3.5 h-3.5" />}
+                              </div>
+                              <div className="text-[10px] opacity-75 font-urdu">{meta.arabicBadge}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      {(["super_admin", "editor", "creator", "member"] as UserRole[]).map((r) => {
-                        const meta = RBAC_ROLES[r];
-                        const isCurrent = authUser.role === r;
-                        return (
-                          <button
-                            key={r}
-                            type="button"
-                            disabled={authBusy}
-                            onClick={() => handleQuickRoleSwitch(r)}
-                            className="p-2.5 rounded-xl border text-start cursor-pointer transition-opacity hover:opacity-90"
-                            style={{
-                              borderColor: isCurrent ? meta.badgeColor : "var(--border-hairline)",
-                              backgroundColor: isCurrent ? "var(--accent-soft)" : "var(--bg-elevated)",
-                            }}
-                          >
-                            <div className="font-bold flex items-center justify-between">
-                              <span>{tp(lang, meta.label)}</span>
-                              {isCurrent && <Check className="w-3.5 h-3.5" />}
-                            </div>
-                            <div className="text-[10px] opacity-75 font-urdu">{meta.arabicBadge}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  )}
 
                   <div className="flex gap-2 pt-2">
-                    <Link
-                      href="/admin"
-                      onClick={() => setAuthModalOpen(false)}
-                      className="btn-primary flex-1 py-2.5 rounded-xl text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
-                    >
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>{t(lang, "navAdmin")}</span>
-                    </Link>
+                    {isStaffUser && (
+                      <Link
+                        href="/admin"
+                        onClick={() => setAuthModalOpen(false)}
+                        className="btn-primary flex-1 py-2.5 rounded-xl text-xs font-bold text-center inline-flex items-center justify-center gap-1.5"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{t(lang, "navAdmin")}</span>
+                      </Link>
+                    )}
                     <button
                       type="button"
-                      onClick={async () => {
-                        await logoutAccount();
-                        setAuthModalOpen(false);
-                      }}
-                      className="px-4 py-2.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer"
+                      disabled={authBusy}
+                      onClick={handleLogout}
+                      className={`${isStaffUser ? "px-4" : "flex-1 justify-center"} py-2.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
                       style={{ borderColor: "var(--border-hairline)" }}
                     >
                       <LogOut className="w-3.5 h-3.5" />
@@ -976,10 +1123,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </button>
                   </div>
                 </div>
+              ) : user ? (
+                <div className="space-y-4">
+                  <div>
+                    <h2 id="auth-modal-title" className="text-lg font-bold">
+                      {user.name}
+                    </h2>
+                    <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                      {user.email} • Local Guest Profile
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      signOutUser();
+                      setAuthModalOpen(false);
+                    }}
+                    className="w-full py-2.5 rounded-xl text-xs font-semibold border inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ borderColor: "var(--border-hairline)" }}
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{t(lang, "signOut")}</span>
+                  </button>
+                </div>
               ) : (
                 <div className="space-y-4">
                   <div>
-                    <h2 className="text-xl font-bold">
+                    <h2 id="auth-modal-title" className="text-xl font-bold">
                       {authTab === "register"
                         ? t(lang, "createAccount")
                         : authTab === "demo"
@@ -992,45 +1162,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </div>
 
                   {/* Clean Tab Pills */}
-                  <div
-                    className="grid grid-cols-3 p-1 rounded-xl border text-xs font-semibold"
-                    style={{
-                      borderColor: "var(--border-hairline)",
-                      backgroundColor: "var(--bg-elevated)",
-                    }}
-                  >
-                    {(
-                      [
-                        { id: "signin", label: t(lang, "signIn") },
-                        { id: "register", label: t(lang, "createAccount") },
-                        { id: "demo", label: tp(lang, "Curator / Creator") },
-                      ] as const
-                    ).map((tb) => (
-                      <button
-                        key={tb.id}
-                        type="button"
-                        onClick={() => {
-                          setAuthTab(tb.id);
-                          setAuthErr(null);
-                        }}
-                        className="py-2 rounded-lg cursor-pointer transition-all truncate px-1"
-                        style={{
-                          backgroundImage: authTab === tb.id ? "var(--gradient-brand)" : undefined,
-                          color: authTab === tb.id ? "#ffffff" : "var(--text-muted)",
-                        }}
-                      >
-                        {tb.label}
-                      </button>
-                    ))}
-                  </div>
+                  {authTabs.length > 1 && (
+                    <div
+                      className={`grid p-1 rounded-xl border text-xs font-semibold ${
+                        authTabs.length === 3 ? "grid-cols-3" : "grid-cols-2"
+                      }`}
+                      style={{
+                        borderColor: "var(--border-hairline)",
+                        backgroundColor: "var(--bg-elevated)",
+                      }}
+                    >
+                      {authTabs.map((tb) => (
+                        <button
+                          key={tb.id}
+                          type="button"
+                          onClick={() => {
+                            setAuthTab(tb.id);
+                            setAuthErr(null);
+                          }}
+                          className="py-2 rounded-lg cursor-pointer transition-all truncate px-1"
+                          style={{
+                            backgroundImage: authTab === tb.id ? "var(--gradient-brand)" : undefined,
+                            color: authTab === tb.id ? "var(--gradient-brand-ink)" : "var(--text-muted)",
+                          }}
+                        >
+                          {tb.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {authErr && (
-                    <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/30 text-xs text-red-300">
+                    <div className="p-2.5 rounded-xl bg-red-500/12 border border-red-500/35 text-xs text-red-700 dark:text-red-300">
                       {authErr}
                     </div>
                   )}
 
-                  {authTab === "demo" ? (
+                  {authTab === "demo" && demoAllowed ? (
                     <div className="space-y-2.5 text-xs">
                       {(["super_admin", "editor", "creator", "member"] as UserRole[]).map((r) => {
                         const meta = RBAC_ROLES[r];
@@ -1076,43 +1244,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                               type="text"
                               required
                               maxLength={50}
-                              placeholder="Syed Aamaan Ali"
+                              placeholder="Full Name"
                               value={nameInput}
                               onChange={(e) => setNameInput(e.target.value)}
                               className="w-full px-3.5 py-2.5 rounded-xl border bg-transparent outline-none"
                               style={{ borderColor: "var(--border-hairline)" }}
                             />
                           </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <div>
-                              <label className="block font-semibold mb-1">{tp(lang, "City")}</label>
-                              <input
-                                type="text"
-                                placeholder={city.name}
-                                value={cityInput}
-                                onChange={(e) => setCityInput(e.target.value)}
-                                className="w-full px-3.5 py-2.5 rounded-xl border bg-transparent outline-none"
-                                style={{ borderColor: "var(--border-hairline)" }}
-                              />
-                            </div>
-                            <div>
-                              <label className="block font-semibold mb-1">{t(lang, "saveProgress")}</label>
-                              <select
-                                value={requestedRole}
-                                onChange={(e) =>
-                                  setRequestedRole(e.target.value as "member" | "creator")
-                                }
-                                className="ui-select w-full px-3 py-2.5 rounded-xl border bg-transparent font-semibold outline-none"
-                                style={{ borderColor: "var(--border-hairline)" }}
-                              >
-                                <option value="member" className="text-black">
-                                  {tp(lang, "Community Member")}
-                                </option>
-                                <option value="creator" className="text-black">
-                                  {tp(lang, "Curator / Creator")}
-                                </option>
-                              </select>
-                            </div>
+                          <div>
+                            <label className="block font-semibold mb-1">{tp(lang, "City")}</label>
+                            <input
+                              type="text"
+                              placeholder={city.name}
+                              value={cityInput}
+                              onChange={(e) => setCityInput(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl border bg-transparent outline-none"
+                              style={{ borderColor: "var(--border-hairline)" }}
+                            />
                           </div>
                         </>
                       )}
@@ -1163,16 +1311,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-function PageSkeleton() {
-  return (
-    <div className="grid gap-4 md:grid-cols-2 animate-pulse" aria-busy="true" aria-label="Loading">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className="bento-card h-40" style={{ opacity: 0.45 }} />
-      ))}
     </div>
   );
 }
