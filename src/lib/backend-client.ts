@@ -1,10 +1,13 @@
 "use client";
 
+import { assetUrl } from "./assets";
 import {
   appendAuditLog,
   BackendError,
   buildPublicView,
   createInitialBackendSnapshot,
+  createSessionForUser,
+  isDemoAuthEnabled,
   opAdminUpdateUser,
   opDeleteAuliya,
   opDeleteBarsi,
@@ -26,6 +29,7 @@ import {
   opUpsertBarsi,
   opUpsertUrs,
   resolveSessionUser,
+  sanitizeSnapshotForExport,
   verifyAuditChain,
 } from "./backend-core";
 import {
@@ -121,9 +125,10 @@ async function apiRequest<T>(
   }
 
   try {
-    const res = await fetch(endpoint, {
+    const res = await fetch(assetUrl(endpoint), {
       ...options,
       headers,
+      credentials: "same-origin",
       cache: "no-store",
     });
 
@@ -218,6 +223,18 @@ export const backendClient = {
   },
 
   async demoSwitchRole(role: UserRole): Promise<PublicBackendView> {
+    if (isSupabaseConfigured()) {
+      throw new BackendError(
+        "Demo role switching is disabled when connected to Supabase. Sign in with a real account.",
+        403
+      );
+    }
+    if (!isDemoAuthEnabled()) {
+      throw new BackendError(
+        "One-click demo role switching is disabled in production. Please sign in with credentials.",
+        403
+      );
+    }
     const remote = await apiRequest<{ token: string; state: PublicBackendView }>("/api/auth", {
       method: "POST",
       body: JSON.stringify({ action: "demo-switch", role }),
@@ -415,7 +432,7 @@ export const backendClient = {
 
     const db = await getLocalDb();
     const actor = resolveSessionUser(db, getStoredSessionToken());
-    await opUpsertBarsi(db, actor, input);
+    await opUpsertBarsi(db, actor, input, true);
     saveLocalDb(db);
     return buildPublicView(db, actor, "local-engine");
   },
@@ -437,7 +454,7 @@ export const backendClient = {
 
     const db = await getLocalDb();
     const actor = resolveSessionUser(db, getStoredSessionToken());
-    await opLogBarsiGift(db, actor, payload);
+    await opLogBarsiGift(db, actor, payload, true);
     saveLocalDb(db);
     return buildPublicView(db, actor, "local-engine");
   },
@@ -446,19 +463,26 @@ export const backendClient = {
     barsiId: string;
     paraNumber: number;
     readerName?: string;
+    action?: "claim" | "unclaim" | "reset-cycle";
   }): Promise<PublicBackendView> {
     if (isSupabaseConfigured()) {
       return supabaseBackend.toggleBarsiPara(payload);
     }
     const remote = await apiRequest<{ state: PublicBackendView }>("/api/barsi", {
       method: "POST",
-      body: JSON.stringify({ action: "toggle-para", ...payload }),
+      body: JSON.stringify({
+        action: "toggle-para",
+        barsiId: payload.barsiId,
+        paraNumber: payload.paraNumber,
+        readerName: payload.readerName,
+        paraAction: payload.action,
+      }),
     });
     if (remote) return remote.state;
 
     const db = await getLocalDb();
     const actor = resolveSessionUser(db, getStoredSessionToken());
-    await opToggleBarsiPara(db, actor, payload);
+    await opToggleBarsiPara(db, actor, payload, true);
     saveLocalDb(db);
     return buildPublicView(db, actor, "local-engine");
   },
@@ -475,7 +499,7 @@ export const backendClient = {
 
     const db = await getLocalDb();
     const actor = resolveSessionUser(db, getStoredSessionToken());
-    await opDeleteBarsi(db, actor, id);
+    await opDeleteBarsi(db, actor, id, true);
     saveLocalDb(db);
     return buildPublicView(db, actor, "local-engine");
   },
@@ -567,8 +591,31 @@ export const backendClient = {
     return verifyAuditChain(db.auditLogs);
   },
 
+  async verifyQuizAnswer(payload: {
+    questionId: string;
+    selectedIdx: number;
+    selectedOptionText: string;
+  }): Promise<{
+    correct: boolean;
+    correctIdx: number;
+    xpAwarded: number;
+    proofExplanation: string;
+    proofLink: string;
+  } | null> {
+    return apiRequest<{
+      correct: boolean;
+      correctIdx: number;
+      xpAwarded: number;
+      proofExplanation: string;
+      proofLink: string;
+    }>("/api/quiz/verify", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }).catch(() => null);
+  },
+
   async exportSnapshotJson(): Promise<string> {
-    const remote = await apiRequest<{ snapshot: BackendDatabaseSnapshot }>(
+    const remote = await apiRequest<{ snapshot: unknown }>(
       "/api/backend/state?export=1"
     );
     if (remote?.snapshot) {
@@ -579,7 +626,7 @@ export const backendClient = {
     if (!actor || !hasPermission(actor.role, "db:snapshot")) {
       throw new BackendError("Super Admin permission (db:snapshot) required.", 403);
     }
-    return JSON.stringify(db, null, 2);
+    return JSON.stringify(sanitizeSnapshotForExport(db), null, 2);
   },
 
   async restoreSnapshotJson(rawJson: string): Promise<PublicBackendView> {
@@ -603,11 +650,17 @@ export const backendClient = {
   },
 
   async resetDatabaseToDefaults(): Promise<PublicBackendView> {
-    const remote = await apiRequest<{ state: PublicBackendView }>("/api/backend/state", {
-      method: "PUT",
-      body: JSON.stringify({ action: "reset" }),
-    });
-    if (remote) return remote.state;
+    const remote = await apiRequest<{ token?: string | null; state: PublicBackendView }>(
+      "/api/backend/state",
+      {
+        method: "PUT",
+        body: JSON.stringify({ action: "reset" }),
+      }
+    );
+    if (remote) {
+      if (remote.token) setStoredSessionToken(remote.token);
+      return remote.state;
+    }
 
     const db = await getLocalDb();
     const actor = resolveSessionUser(db, getStoredSessionToken());
@@ -616,10 +669,13 @@ export const backendClient = {
     }
     const fresh = await createInitialBackendSnapshot();
     await appendAuditLog(fresh, actor, "DATABASE_RESET_TO_DEFAULTS", "Super Admin reset");
-    const { token } = await opDemoSwitchRole(fresh, "super_admin");
-    setStoredSessionToken(token);
+    const adminUser =
+      fresh.users.find((u) => u.id === actor.id && u.status === "active") ||
+      fresh.users.find((u) => u.role === "super_admin" && u.status === "active");
+    const session = adminUser ? createSessionForUser(fresh, adminUser) : null;
+    if (session) setStoredSessionToken(session.token);
     saveLocalDb(fresh);
-    const nextActor = resolveSessionUser(fresh, token);
+    const nextActor = session ? resolveSessionUser(fresh, session.token) : null;
     return buildPublicView(fresh, nextActor, "local-engine");
   },
 };

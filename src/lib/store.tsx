@@ -1,6 +1,14 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getLangMeta, LangCode } from "./i18n";
 import {
   getThemeMeta,
@@ -17,6 +25,7 @@ import {
   DEFAULT_PRAYER_SETTINGS,
   detectCityFromDevice,
   HanafiPrayerSchedule,
+  normalizeTimezoneId,
   PrayerName,
   PrayerSettingsMap,
   setDisplayTimeZone,
@@ -28,9 +37,10 @@ import {
   resolveCityForTimezone,
   reverseGeocodeGps,
 } from "./location-weather";
-import { getHijriDate, HijriDateInfo, IslamicEvent, SACRED_EVENTS } from "./hijri";
+import { getHijriDate, HijriDateInfo, IslamicEvent } from "./hijri";
 import { AULIYA_DATA, AuliyaProfile } from "@/data/auliya";
 import { backendClient } from "./backend-client";
+import { getDefaultSeedCollections } from "./backend-core";
 import {
   AuditChainReport,
   BarsiIsalGiftLog,
@@ -84,6 +94,7 @@ interface PersistedState {
   lang: LangCode;
   hilalOffset: number;
   city: CityPreset;
+  homeTz?: string;
   calcMethod: CalcMethodId;
   prayerSettings: PrayerSettingsMap;
   salahToday: Record<PrayerName, PrayerLogStatus>;
@@ -110,6 +121,8 @@ interface PersistedState {
   qiblaCalibrationOffset: number;
   lastActiveDate: string;
   claimedQuestsToday: string[];
+  xpClaimedKeysToday: string[];
+  loggedAyahsToday: string[];
   barsiFatihaToday: number;
 }
 
@@ -128,11 +141,31 @@ const EMPTY_SUNNAH: Record<string, boolean> = {
   tahajjud: false,
 };
 
+const EMPTY_QAZA: Record<PrayerName | "witr", number> = {
+  fajr: 0,
+  dhuhr: 0,
+  asr: 0,
+  maghrib: 0,
+  isha: 0,
+  witr: 0,
+};
+
+const VALID_SALAH_STATUS = new Set<PrayerLogStatus>(["none", "jamaat", "ontime", "qaza"]);
+const VALID_CALC_METHODS = new Set<CalcMethodId>([
+  "Karachi",
+  "MuslimWorldLeague",
+  "UmmAlQura",
+  "MoonsightingCommittee",
+  "NorthAmerica",
+  "Turkey",
+]);
+
 const DEFAULT_STATE: PersistedState = {
   theme: "indigo-night",
   lang: "en",
   hilalOffset: 0,
   city: CITY_PRESETS[0],
+  homeTz: undefined,
   calcMethod: "Karachi",
   prayerSettings: DEFAULT_PRAYER_SETTINGS,
   salahToday: EMPTY_SALAH,
@@ -140,14 +173,14 @@ const DEFAULT_STATE: PersistedState = {
   tasbihTotalToday: 0,
   tasbihTarget: 100,
   activeLitanyId: "durood-razawiyya",
-  ilmPoints: 120,
+  ilmPoints: 0,
   quranVersesToday: 0,
   lastQuranRef: "1:1",
   sajdaQueue: [],
   sajdaCompleted: [],
-  streakDays: 1,
+  streakDays: 0,
   qazaShieldAvailable: false,
-  qazaUmriRemaining: { fajr: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0, witr: 0 },
+  qazaUmriRemaining: EMPTY_QAZA,
   bestQuizTier: 0,
   hawlHijriMonth: 9,
   hawlHijriDay: 1,
@@ -159,98 +192,35 @@ const DEFAULT_STATE: PersistedState = {
   qiblaCalibrationOffset: 0,
   lastActiveDate: "",
   claimedQuestsToday: [],
+  xpClaimedKeysToday: [],
+  loggedAyahsToday: [],
   barsiFatihaToday: 0,
 };
 
+const INITIAL_SEEDS = getDefaultSeedCollections();
+
 const FALLBACK_BACKEND: PublicBackendView = {
   currentUser: null,
-  auliyaRecords: AULIYA_DATA.map((a, idx) => ({
-    ...a,
-    createdByUserId: "system",
-    createdByName: "Scholarly Archive",
-    updatedAt: "2026-11-16T00:00:00.000Z",
-    featured: idx < 4,
-  })),
-  ursEvents: SACRED_EVENTS.map((ev, idx) => ({
-    id: `fallback_ev_${idx}`,
-    month: ev.month,
-    day: ev.day,
-    title: ev.title,
-    urduTitle: ev.title,
-    subtitle: ev.subtitle,
-    city: "Sacred",
-    country: "Ummah",
-    auliyaId: ev.auliyaId,
-    type: ev.type,
-    recommendedWird: "Surah Al-Fatihah & Durood-e-Pak",
-    featured: true,
-    status: "Published",
-    createdByUserId: "system",
-    createdByName: "System",
-    updatedAt: "2026-11-16T00:00:00.000Z",
-  })),
-  barsiRecords: [],
-  modules: [
-    { id: "quran", href: "/quran", iconKey: "BookOpen", i18nTitleKey: "navQuran", customTitle: "", subtitleTemplate: "604-Page Mushaf & Kanzul Iman", badgeText: "", enabled: true, featured: true, showInBottomNav: true, order: 1 },
-    { id: "prayer", href: "/prayer", iconKey: "Clock", i18nTitleKey: "navPrayer", customTitle: "", subtitleTemplate: "Hanafi Timings, Qibla & Weather", badgeText: "", enabled: true, featured: true, showInBottomNav: true, order: 2 },
-    { id: "tasbih", href: "/tasbih", iconKey: "Sparkles", i18nTitleKey: "navTasbih", customTitle: "", subtitleTemplate: "Bead Counter, Checklists & Duas", badgeText: "", enabled: true, featured: false, showInBottomNav: true, order: 3 },
-    { id: "auliya", href: "/auliya", iconKey: "Compass", i18nTitleKey: "navAuliya", customTitle: "", subtitleTemplate: "Biographies, Shajrah & 360° Shrines", badgeText: "", enabled: true, featured: true, showInBottomNav: false, order: 4 },
-    { id: "fiqh", href: "/fiqh", iconKey: "Scale", i18nTitleKey: "navFiqh", customTitle: "", subtitleTemplate: "Hadith Collections & Prayer Guide", badgeText: "", enabled: true, featured: true, showInBottomNav: false, order: 5 },
-    { id: "quiz", href: "/quiz", iconKey: "Trophy", i18nTitleKey: "navQuiz", customTitle: "", subtitleTemplate: "15 Scholarly Tiers & Challenges", badgeText: "", enabled: true, featured: false, showInBottomNav: false, order: 6 },
-    { id: "zakat", href: "/zakat", iconKey: "Calculator", i18nTitleKey: "navZakat", customTitle: "", subtitleTemplate: "Hanafi Nisab, Fitrah & Ushr", badgeText: "", enabled: true, featured: false, showInBottomNav: false, order: 7 },
-    { id: "barsi", href: "/barsi", iconKey: "HeartHandshake", i18nTitleKey: "navBarsi", customTitle: "", subtitleTemplate: "30-Para Khatm & Isal-e-Sawab", badgeText: "", enabled: true, featured: false, showInBottomNav: false, order: 8 },
-    { id: "admin", href: "/admin", iconKey: "ShieldCheck", i18nTitleKey: "navAdmin", customTitle: "", subtitleTemplate: "Curate Profiles, Urs & Layout", badgeText: "", enabled: true, featured: false, showInBottomNav: false, order: 9 },
-  ],
-  zakatConfig: {
-    silverNisabGrams: 612.36,
-    goldNisabGrams: 87.48,
-    lunarRatePercent: 2.5,
-    solarRatePercent: 2.577,
-    fitrahWheatKg: 1.92,
-    fitrahOtherKg: 3.84,
-    updatedAt: "2026-11-16T00:00:00.000Z",
-    currencies: [
-      { code: "USD", name: "US Dollar", symbol: "$", goldPerGram24K: 86.5, silverPerGram: 1.08, fitrahWheatPerKg: 2.6, fitrahDatesPerKg: 9.5, fitrahRaisinsPerKg: 8.2, fitrahBarleyPerKg: 3.1 },
-      { code: "INR", name: "Indian Rupee", symbol: "₹", goldPerGram24K: 7650, silverPerGram: 94, fitrahWheatPerKg: 48, fitrahDatesPerKg: 380, fitrahRaisinsPerKg: 420, fitrahBarleyPerKg: 65 },
-      { code: "PKR", name: "Pakistani Rupee", symbol: "₨", goldPerGram24K: 24200, silverPerGram: 305, fitrahWheatPerKg: 165, fitrahDatesPerKg: 1150, fitrahRaisinsPerKg: 1450, fitrahBarleyPerKg: 230 },
-    ],
-  },
-  gamificationConfig: {
-    ranks: [
-      { level: 1, title: "Talib-e-Ilm", arabicTitle: "طالب العلم", minXp: 0, badgeHex: "#94A3B8", perk: "Sanctuary Initiate" },
-      { level: 2, title: "Salik", arabicTitle: "سالك الطريق", minXp: 150, badgeHex: "#38BDF8", perk: "Wayfarer" },
-    ],
-    dailyQuests: [],
-    xpRewards: {
-      salahOnTime: 25,
-      salahJamaat: 40,
-      sunnahCheck: 15,
-      quranPage: 20,
-      tasbihMilestone: 25,
-      zakatLogged: 60,
-      barsiFatihaGift: 35,
-      curatorSubmission: 75,
-    },
-  },
-  platformSettings: {
-    platformTitle: "Auliya Calendar",
-    platformTagline: "Sunni & Hanafi Companion",
-    announcementEnabled: false,
-    announcementBadge: "Notice",
-    announcementText: "",
-    announcementHref: "/auliya",
-    defaultTheme: "indigo-night",
-    defaultLang: "en",
-    allowSelfRegistration: true,
-    requireScholarVerificationForPublish: true,
-    updatedAt: "2026-11-16T00:00:00.000Z",
-  },
+  auliyaRecords: INITIAL_SEEDS.auliyaRecords,
+  ursEvents: INITIAL_SEEDS.ursEvents,
+  barsiRecords: INITIAL_SEEDS.barsiRecords.filter((b) => b.visibility === "community"),
+  modules: INITIAL_SEEDS.modules,
+  zakatConfig: INITIAL_SEEDS.zakatConfig,
+  gamificationConfig: INITIAL_SEEDS.gamificationConfig,
+  platformSettings: INITIAL_SEEDS.platformSettings,
   auditLogs: [],
   backendMode: "local-engine",
 };
 
 const STORAGE_KEY = "auliya_companion_state_v2";
-const WEATHER_CACHE_KEY = "auliya_weather_cache_v1";
+const WEATHER_CACHE_KEY = "auliya_weather_cache_v2";
+const WEATHER_CACHE_TTL_MS = 30 * 60 * 1000;
+
+interface CachedWeatherRecord {
+  lat: number;
+  lng: number;
+  data: LiveWeatherData;
+}
 
 function dayKey(d: Date, tz?: string): string {
   const p = zonedParts(d, tz);
@@ -268,7 +238,8 @@ function applyDailyRollover(s: PersistedState, today: string): PersistedState {
   if (!s.lastActiveDate) return { ...s, lastActiveDate: today };
   if (s.lastActiveDate === today) return s;
   const gap = daysBetween(s.lastActiveDate, today);
-  if (gap <= 0) return { ...s, lastActiveDate: today };
+  // Never rewind lastActiveDate if user's clock or timezone briefly stepped backwards
+  if (gap <= 0) return s;
 
   const allFardLogged = Object.values(s.salahToday).every((v) => v !== "none");
   let streakDays = s.streakDays;
@@ -276,7 +247,8 @@ function applyDailyRollover(s: PersistedState, today: string): PersistedState {
   if (allFardLogged && gap === 1) {
     streakDays += 1;
     if (streakDays > 0 && streakDays % 7 === 0) qazaShieldAvailable = true;
-  } else if (qazaShieldAvailable && gap <= 2) {
+  } else if (streakDays > 0 && qazaShieldAvailable && gap <= 2) {
+    // Only consume Qaza Shield when an active streak exists to protect
     qazaShieldAvailable = false;
   } else {
     streakDays = 0;
@@ -292,9 +264,151 @@ function applyDailyRollover(s: PersistedState, today: string): PersistedState {
     tasbihTotalToday: 0,
     quranVersesToday: 0,
     claimedQuestsToday: [],
+    xpClaimedKeysToday: [],
+    loggedAyahsToday: [],
     barsiFatihaToday: 0,
   };
 }
+
+function sanitizePersistedState(
+  rawParsed: unknown,
+  fallbackHomeTz?: string
+): PersistedState {
+  if (!rawParsed || typeof rawParsed !== "object") return { ...DEFAULT_STATE, homeTz: fallbackHomeTz };
+  const parsed = rawParsed as Partial<PersistedState> & { theme?: string };
+
+  // Deep-sanitize CityPreset
+  const rawCity = parsed.city;
+  const safeCity: CityPreset =
+    rawCity &&
+    typeof rawCity === "object" &&
+    typeof rawCity.name === "string" &&
+    typeof rawCity.country === "string" &&
+    Number.isFinite(Number(rawCity.lat)) &&
+    Number.isFinite(Number(rawCity.lng))
+      ? {
+          id: typeof rawCity.id === "string" ? rawCity.id : "custom",
+          name: rawCity.name.slice(0, 120),
+          country: rawCity.country.slice(0, 120),
+          lat: Math.max(-89.9, Math.min(89.9, Number(rawCity.lat))),
+          lng: Math.max(-180, Math.min(180, Number(rawCity.lng))),
+          tz: normalizeTimezoneId(typeof rawCity.tz === "string" ? rawCity.tz : undefined),
+        }
+      : DEFAULT_STATE.city;
+
+  // Deep-sanitize PrayerSettingsMap
+  const safePrayerSettings: PrayerSettingsMap = { ...DEFAULT_PRAYER_SETTINGS };
+  if (parsed.prayerSettings && typeof parsed.prayerSettings === "object") {
+    for (const p of ["fajr", "dhuhr", "asr", "maghrib", "isha"] as PrayerName[]) {
+      const item = parsed.prayerSettings[p];
+      if (item && typeof item === "object") {
+        const def = DEFAULT_PRAYER_SETTINGS[p];
+        safePrayerSettings[p] = {
+          mode: item.mode === "fixed" ? "fixed" : "offset",
+          offsetMinutes: Math.max(0, Math.min(120, Number(item.offsetMinutes) || 0)),
+          fixedTime:
+            typeof item.fixedTime === "string" && /^\d{2}:\d{2}$/.test(item.fixedTime)
+              ? item.fixedTime
+              : def.fixedTime,
+          manualAdjustMinutes: Math.max(-30, Math.min(30, Number(item.manualAdjustMinutes) || 0)),
+          azanAudioEnabled: typeof item.azanAudioEnabled === "boolean" ? item.azanAudioEnabled : def.azanAudioEnabled,
+          salawatBeforeAzan:
+            typeof item.salawatBeforeAzan === "boolean" ? item.salawatBeforeAzan : def.salawatBeforeAzan,
+          preJamaatAlertMinutes:
+            item.preJamaatAlertMinutes === 0 || item.preJamaatAlertMinutes === 5 || item.preJamaatAlertMinutes === 10
+              ? item.preJamaatAlertMinutes
+              : def.preJamaatAlertMinutes,
+        };
+      }
+    }
+  }
+
+  // Deep-sanitize salahToday
+  const safeSalah: Record<PrayerName, PrayerLogStatus> = { ...EMPTY_SALAH };
+  if (parsed.salahToday && typeof parsed.salahToday === "object") {
+    for (const p of ["fajr", "dhuhr", "asr", "maghrib", "isha"] as PrayerName[]) {
+      const st = parsed.salahToday[p];
+      if (st && VALID_SALAH_STATUS.has(st)) safeSalah[p] = st;
+    }
+  }
+
+  // Deep-sanitize qazaUmriRemaining
+  const safeQaza: Record<PrayerName | "witr", number> = { ...EMPTY_QAZA };
+  if (parsed.qazaUmriRemaining && typeof parsed.qazaUmriRemaining === "object") {
+    for (const p of ["fajr", "dhuhr", "asr", "maghrib", "isha", "witr"] as const) {
+      const n = Number(parsed.qazaUmriRemaining[p]);
+      safeQaza[p] = Number.isFinite(n) ? Math.max(0, Math.min(50000, Math.trunc(n))) : 0;
+    }
+  }
+
+  return {
+    ...DEFAULT_STATE,
+    ...parsed,
+    theme: normalizeThemeId(parsed.theme),
+    city: safeCity,
+    homeTz: normalizeTimezoneId(parsed.homeTz) || fallbackHomeTz || safeCity.tz,
+    calcMethod:
+      parsed.calcMethod && VALID_CALC_METHODS.has(parsed.calcMethod)
+        ? parsed.calcMethod
+        : DEFAULT_STATE.calcMethod,
+    hilalOffset: Math.max(-2, Math.min(2, Math.trunc(Number(parsed.hilalOffset) || 0))),
+    prayerSettings: safePrayerSettings,
+    salahToday: safeSalah,
+    sunnahChecks:
+      parsed.sunnahChecks && typeof parsed.sunnahChecks === "object"
+        ? { ...EMPTY_SUNNAH, ...parsed.sunnahChecks }
+        : EMPTY_SUNNAH,
+    qazaUmriRemaining: safeQaza,
+    tasbihTotalToday: Math.max(0, Math.trunc(Number(parsed.tasbihTotalToday) || 0)),
+    tasbihTarget: Math.max(1, Math.min(10000, Math.trunc(Number(parsed.tasbihTarget) || 100))),
+    ilmPoints: Math.max(0, Math.trunc(Number(parsed.ilmPoints) || 0)),
+    quranVersesToday: Math.max(0, Math.trunc(Number(parsed.quranVersesToday) || 0)),
+    streakDays: Math.max(0, Math.trunc(Number(parsed.streakDays) || 0)),
+    bestQuizTier: Math.max(0, Math.min(15, Math.trunc(Number(parsed.bestQuizTier) || 0))),
+    hawlHijriMonth: Math.max(1, Math.min(12, Math.trunc(Number(parsed.hawlHijriMonth) || 9))),
+    hawlHijriDay: Math.max(1, Math.min(30, Math.trunc(Number(parsed.hawlHijriDay) || 1))),
+    qiblaCalibrationOffset: Math.max(-30, Math.min(30, Number(parsed.qiblaCalibrationOffset) || 0)),
+    sajdaQueue: Array.isArray(parsed.sajdaQueue) ? parsed.sajdaQueue.filter((x) => typeof x === "string") : [],
+    sajdaCompleted: Array.isArray(parsed.sajdaCompleted)
+      ? parsed.sajdaCompleted.filter((x) => typeof x === "string")
+      : [],
+    familyBarsis: Array.isArray(parsed.familyBarsis) ? parsed.familyBarsis : [],
+    customAuliya: Array.isArray(parsed.customAuliya) ? parsed.customAuliya : [],
+    auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
+    claimedQuestsToday: Array.isArray(parsed.claimedQuestsToday)
+      ? parsed.claimedQuestsToday.filter((x) => typeof x === "string")
+      : [],
+    xpClaimedKeysToday: Array.isArray(parsed.xpClaimedKeysToday)
+      ? parsed.xpClaimedKeysToday.filter((x) => typeof x === "string")
+      : [],
+    loggedAyahsToday: Array.isArray(parsed.loggedAyahsToday)
+      ? parsed.loggedAyahsToday.filter((x) => typeof x === "string")
+      : [],
+    barsiFatihaToday: Math.max(0, Math.trunc(Number(parsed.barsiFatihaToday) || 0)),
+  };
+}
+
+// ---- Isolated 1-second Live Clock Context (prevents 1Hz full-app re-renders) ----
+
+const LiveClockContext = createContext<Date>(new Date());
+
+function LiveClockProvider({ children }: { children: React.ReactNode }) {
+  const [tick, setTick] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const id = setInterval(() => setTick(new Date()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  return <LiveClockContext.Provider value={tick}>{children}</LiveClockContext.Provider>;
+}
+
+/** Subscribe to a 1-second live clock without re-rendering the entire AppProvider tree. */
+export function useLiveClock(): Date {
+  return useContext(LiveClockContext);
+}
+
+// ---- Main App Context -------------------------------------------------------
 
 interface AppContextValue extends PersistedState {
   hydrated: boolean;
@@ -355,7 +469,12 @@ interface AppContextValue extends PersistedState {
     giftType: BarsiIsalGiftLog["giftType"];
     count?: number;
   }) => Promise<void>;
-  cmsToggleBarsiPara: (p: { barsiId: string; paraNumber: number; readerName?: string }) => Promise<void>;
+  cmsToggleBarsiPara: (p: {
+    barsiId: string;
+    paraNumber: number;
+    readerName?: string;
+    action?: "claim" | "unclaim" | "reset-cycle";
+  }) => Promise<void>;
   cmsDeleteBarsi: (id: string) => Promise<void>;
   cmsSaveModules: (modules: ModuleConfigRecord[]) => Promise<void>;
   cmsSaveZakatConfig: (zakatConfig: ZakatBackendConfig) => Promise<void>;
@@ -381,7 +500,7 @@ interface AppContextValue extends PersistedState {
   awardXp: (xp: number, label: string) => void;
   claimDailyQuest: (questId: string, xp: number, title: string) => void;
 
-  // Existing companion actions
+  // Companion actions
   setHilalOffset: (o: number) => void;
   setCity: (c: CityPreset) => void;
   setTimezone: (tz: string, updateCoordinates?: boolean) => void;
@@ -412,6 +531,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<PersistedState>(DEFAULT_STATE);
   const [hydrated, setHydrated] = useState(false);
+  // Coarse 30-second clock for schedule/Hijri/rollover — 1Hz countdowns subscribe to useLiveClock()
   const [now, setNow] = useState<Date>(() => new Date());
 
   const [backend, setBackend] = useState<PublicBackendView>(FALLBACK_BACKEND);
@@ -424,15 +544,26 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
+  const weatherAbortRef = useRef<AbortController | null>(null);
+  const stateRef = useRef(state);
+  const backendRef = useRef(backend);
+  useEffect(() => {
+    stateRef.current = state;
+    backendRef.current = backend;
+  }, [state, backend]);
+
   const awardXp = useCallback((xp: number, label: string) => {
-    if (!xp || xp <= 0) return;
+    if (!Number.isFinite(xp) || xp <= 0) return;
     const rounded = Math.round(xp);
     setState((s) => ({ ...s, ilmPoints: s.ilmPoints + rounded, hasInteracted: true }));
     const toastId = `xp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     setXpToast({ id: toastId, xp: rounded, label });
-    backendClient.updateMyProfile({ xpDelta: rounded }).then((view) => {
-      if (view.currentUser) setBackend(view);
-    }).catch(() => null);
+    backendClient
+      .updateMyProfile({ xpDelta: rounded })
+      .then((view) => {
+        if (view.currentUser) setBackend(view);
+      })
+      .catch(() => null);
   }, []);
 
   // Auto-dismiss XP celebration toast
@@ -447,47 +578,51 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   // Hydrate offline-first from localStorage + modular Backend Engine
   useEffect(() => {
     Promise.resolve().then(async () => {
-      let next: PersistedState = DEFAULT_STATE;
+      let deviceTz: string | undefined;
+      try {
+        deviceTz = normalizeTimezoneId(Intl.DateTimeFormat().resolvedOptions().timeZone);
+      } catch {
+        deviceTz = undefined;
+      }
+
+      let next: PersistedState = { ...DEFAULT_STATE, homeTz: deviceTz };
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw) as Partial<PersistedState> & { theme?: string };
-          next = {
-            ...DEFAULT_STATE,
-            ...parsed,
-            theme: normalizeThemeId(parsed.theme),
-            claimedQuestsToday: Array.isArray(parsed.claimedQuestsToday)
-              ? parsed.claimedQuestsToday
-              : [],
-            barsiFatihaToday: Number(parsed.barsiFatihaToday) || 0,
-          };
+          next = sanitizePersistedState(JSON.parse(raw), deviceTz);
         } else {
           const detected = detectCityFromDevice();
           if (detected) {
-            next = { ...DEFAULT_STATE, city: detected };
-          } else {
-            try {
-              const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-              if (deviceTz) {
-                next = {
-                  ...DEFAULT_STATE,
-                  city: resolveCityForTimezone(deviceTz, DEFAULT_STATE.city),
-                };
-              }
-            } catch {
-              // ignore
-            }
+            next = { ...DEFAULT_STATE, city: detected, homeTz: deviceTz || detected.tz };
+          } else if (deviceTz) {
+            next = {
+              ...DEFAULT_STATE,
+              city: resolveCityForTimezone(deviceTz, DEFAULT_STATE.city),
+              homeTz: deviceTz,
+            };
           }
         }
+        next = applyDailyRollover(next, dayKey(new Date(), next.homeTz || next.city.tz));
+
         const rawWeather = localStorage.getItem(WEATHER_CACHE_KEY);
         if (rawWeather) {
-          setWeather(JSON.parse(rawWeather) as LiveWeatherData);
+          const cached = JSON.parse(rawWeather) as CachedWeatherRecord;
+          const fresh = cached?.data && Date.now() - cached.data.fetchedAt < WEATHER_CACHE_TTL_MS;
+          const sameCity =
+            cached &&
+            Math.abs(cached.lat - next.city.lat) < 0.1 &&
+            Math.abs(cached.lng - next.city.lng) < 0.1;
+          if (fresh && sameCity) {
+            setWeather(cached.data);
+          }
         }
       } catch {
-        // ignore corrupted storage
+        next = applyDailyRollover(
+          { ...DEFAULT_STATE, homeTz: deviceTz },
+          dayKey(new Date(), deviceTz || DEFAULT_STATE.city.tz)
+        );
       }
 
-      next = applyDailyRollover(next, dayKey(new Date(), next.city.tz));
       setState(next);
       setNow(new Date());
       setHydrated(true);
@@ -496,11 +631,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const view = await backendClient.fetchState();
         setBackend(view);
       } catch {
-        // keep fallback
+        // keep seeded fallback
       } finally {
         setBackendLoading(false);
       }
     });
+  }, []);
+
+  // Cross-tab synchronization when another tab updates localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== STORAGE_KEY || !ev.newValue) return;
+      try {
+        const synced = sanitizePersistedState(JSON.parse(ev.newValue), stateRef.current.homeTz);
+        setState(synced);
+      } catch {
+        // ignore malformed cross-tab update
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Persist local companion state
@@ -513,21 +664,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state, hydrated]);
 
-  // Fetch live Weather & AQI whenever coordinates change
+  // Sync display timezone side-effect safely outside render
+  useEffect(() => {
+    setDisplayTimeZone(state.city.tz);
+  }, [state.city.tz]);
+
+  // Fetch live Weather & AQI whenever coordinates change (aborting superseded requests)
   const loadWeatherForCoords = useCallback(async (lat: number, lng: number) => {
+    if (weatherAbortRef.current) {
+      weatherAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    weatherAbortRef.current = controller;
+
     setWeatherLoading(true);
     setWeatherError(null);
     try {
-      const data = await fetchWeatherAndAqi(lat, lng);
+      const data = await fetchWeatherAndAqi(lat, lng, controller.signal);
+      if (controller.signal.aborted) return;
       setWeather(data);
       try {
-        localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(data));
+        const cacheEntry: CachedWeatherRecord = { lat, lng, data };
+        localStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(cacheEntry));
       } catch {
-        // ignore
+        // ignore quota errors
       }
       if (data.resolvedTimezone) {
         setState((prev) => {
-          if (prev.city.id === "gps" && prev.city.tz !== data.resolvedTimezone) {
+          // Only adopt weather-resolved timezone for live GPS locations that have no manual override
+          if (prev.city.id === "gps" && !prev.city.tz) {
             return {
               ...prev,
               city: { ...prev.city, tz: data.resolvedTimezone },
@@ -536,18 +701,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           return prev;
         });
       }
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) return;
       setWeatherError("Live weather temporarily unreachable.");
     } finally {
-      setWeatherLoading(false);
+      if (!controller.signal.aborted) {
+        setWeatherLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
+    let cancelled = false;
     Promise.resolve().then(() => {
-      loadWeatherForCoords(state.city.lat, state.city.lng);
+      if (!cancelled) {
+        loadWeatherForCoords(state.city.lat, state.city.lng);
+      }
     });
+    return () => {
+      cancelled = true;
+      if (weatherAbortRef.current) weatherAbortRef.current.abort();
+    };
   }, [hydrated, state.city.lat, state.city.lng, loadWeatherForCoords]);
 
   const requestGpsLocation = useCallback(async () => {
@@ -566,7 +741,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           } catch {
             let tz: string | undefined;
             try {
-              tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+              tz = normalizeTimezoneId(Intl.DateTimeFormat().resolvedOptions().timeZone);
             } catch {
               tz = undefined;
             }
@@ -576,8 +751,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 id: "gps",
                 name: "GPS Location",
                 country: `${pos.coords.latitude.toFixed(3)}°, ${pos.coords.longitude.toFixed(3)}°`,
-                lat: Number(pos.coords.latitude.toFixed(5)),
-                lng: Number(pos.coords.longitude.toFixed(5)),
+                lat: Number(pos.coords.latitude.toFixed(4)),
+                lng: Number(pos.coords.longitude.toFixed(4)),
                 tz,
               },
             }));
@@ -601,20 +776,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setTimezone = useCallback((tz: string, updateCoordinates = true) => {
+    const normTz = normalizeTimezoneId(tz) || tz;
     setState((s) => {
       if (!updateCoordinates) {
-        return { ...s, city: { ...s.city, tz } };
+        return { ...s, city: { ...s.city, tz: normTz } };
       }
       return {
         ...s,
-        city: resolveCityForTimezone(tz, s.city),
+        city: resolveCityForTimezone(normTz, s.city),
       };
     });
   }, []);
 
   const themeMeta = useMemo(() => getThemeMeta(state.theme), [state.theme]);
 
-  // Apply HTML data-theme attribute, dark/light mode class, and RTL/LTR direction
+  // Apply HTML data-theme attribute, dark/light mode class, RTL/LTR dir, BCP-47 lang, and PWA theme-color
   useEffect(() => {
     const html = document.documentElement;
     html.setAttribute("data-theme", themeMeta.id);
@@ -625,23 +801,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     const langMeta = getLangMeta(state.lang);
     html.setAttribute("dir", langMeta.dir);
-    html.setAttribute("lang", state.lang === "ro_ur" ? "en" : state.lang);
-  }, [themeMeta.id, themeMeta.mode, state.lang]);
+    html.setAttribute("lang", state.lang === "ro_ur" ? "ur-Latn" : state.lang);
 
-  // Live 1-second clock tick for Azan/Jamaat countdown + midnight rollover
+    let metaTheme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (!metaTheme) {
+      metaTheme = document.createElement("meta");
+      metaTheme.name = "theme-color";
+      document.head.appendChild(metaTheme);
+    }
+    metaTheme.content = themeMeta.themeColorHex;
+  }, [themeMeta.id, themeMeta.mode, themeMeta.themeColorHex, state.lang]);
+
+  // Coarse 30-second schedule/Hijri/rollover tick (anchored to user's homeTz)
   useEffect(() => {
     if (!hydrated) return;
-    const timer = setInterval(() => {
+    const syncClock = () => {
       const t = new Date();
       setNow(t);
-      setState((s) => applyDailyRollover(s, dayKey(t, s.city.tz)));
-    }, 1000);
-    return () => clearInterval(timer);
+      setState((s) => applyDailyRollover(s, dayKey(t, s.homeTz || s.city.tz)));
+    };
+    const timer = setInterval(syncClock, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncClock();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [hydrated]);
-
-  setDisplayTimeZone(state.city.tz);
-
-  const hijri = useMemo(() => getHijriDate(now, state.hilalOffset), [now, state.hilalOffset]);
 
   const schedule = useMemo(
     () =>
@@ -655,6 +843,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ),
     [state.city.lat, state.city.lng, state.city.tz, now, state.calcMethod, state.prayerSettings]
   );
+
+  // Islamic day starts at Maghrib (sunset) in the selected city's timezone
+  const isAfterMaghrib = now.getTime() >= schedule.rows[3].azanTime.getTime();
+  const hijri = useMemo(
+    () => getHijriDate(now, state.hilalOffset, state.city.tz, isAfterMaghrib),
+    [now, state.hilalOffset, state.city.tz, isAfterMaghrib]
+  );
+
+  const cityHour = useMemo(() => zonedParts(now, state.city.tz).hour, [now, state.city.tz]);
 
   // Unified Auliya list driven by Backend CMS + any legacy local custom profiles
   const allAuliya = useMemo(() => {
@@ -701,7 +898,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         type: u.type,
       }));
     const barsis: IslamicEvent[] = backend.barsiRecords
-      .filter((b) => b.visibility === "private" || b.hijriMonth > 0)
+      .filter((b) => b.hijriMonth >= 1 && b.hijriMonth <= 12)
       .map((b) => ({
         month: b.hijriMonth,
         day: b.hijriDay,
@@ -765,14 +962,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const salah = Math.min(100, Math.round((prayed / 5) * 100));
     const ilm = Math.min(100, Math.round((state.quranVersesToday / 10) * 100));
     const sunnahDone = Object.values(state.sunnahChecks).filter(Boolean).length;
-    const dhikr = Math.min(
-      100,
-      Math.round(
-        ((state.tasbihTotalToday / Math.max(1, state.tasbihTarget)) * 0.6 +
-          (sunnahDone / 4) * 0.4) *
-          100
-      )
-    );
+    // Clamp each sub-metric to 1.0 before weighting so Tasbih alone cannot fake Sunnah completion
+    const tasbihRatio = Math.min(1, state.tasbihTotalToday / Math.max(1, state.tasbihTarget));
+    const sunnahRatio = Math.min(1, sunnahDone / 4);
+    const dhikr = Math.min(100, Math.round((tasbihRatio * 0.6 + sunnahRatio * 0.4) * 100));
     return { salah, ilm, dhikr };
   }, [state.salahToday, state.quranVersesToday, state.tasbihTotalToday, state.tasbihTarget, state.sunnahChecks]);
 
@@ -781,181 +974,285 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setBackend(view);
   }, []);
 
-  const value: AppContextValue = {
-    ...state,
-    familyBarsis: unifiedFamilyBarsis,
-    auditLogs: unifiedAuditLogs,
-    user: unifiedUser,
-    hydrated,
-    now,
-    cityHour: zonedParts(now, state.city.tz).hour,
-    hijri,
-    schedule,
-    allAuliya,
-    rings,
-    weather,
-    weatherLoading,
-    weatherError,
-    gpsLoading,
-    gpsError,
+  const clearPersonalLocalState = useCallback(() => {
+    setState((s) => ({
+      ...s,
+      user: null,
+      salahToday: EMPTY_SALAH,
+      sunnahChecks: EMPTY_SUNNAH,
+      tasbihTotalToday: 0,
+      ilmPoints: 0,
+      quranVersesToday: 0,
+      lastQuranRef: "1:1",
+      sajdaQueue: [],
+      sajdaCompleted: [],
+      streakDays: 0,
+      qazaShieldAvailable: false,
+      qazaUmriRemaining: EMPTY_QAZA,
+      bestQuizTier: 0,
+      familyBarsis: [],
+      auditLogs: [],
+      claimedQuestsToday: [],
+      xpClaimedKeysToday: [],
+      loggedAyahsToday: [],
+      barsiFatihaToday: 0,
+      hasInteracted: false,
+    }));
+  }, []);
 
-    themeMeta,
-    setTheme: (input) => setState((s) => ({ ...s, theme: normalizeThemeId(input) })),
-    toggleDarkLight: () =>
+  // Stable action callbacks so AppContext.Provider value is memoized cleanly
+  const setTheme = useCallback(
+    (input: PersistedThemeInput) => setState((s) => ({ ...s, theme: normalizeThemeId(input) })),
+    []
+  );
+  const toggleDarkLight = useCallback(
+    () =>
       setState((s) => ({
         ...s,
         theme: getThemeMeta(s.theme).mode === "dark" ? "alabaster-lavender" : "indigo-night",
       })),
-    setLang: (lang) => setState((s) => ({ ...s, lang })),
+    []
+  );
+  const setLang = useCallback((lang: LangCode) => setState((s) => ({ ...s, lang })), []);
 
-    backend,
-    backendLoading,
-    authUser: backend.currentUser,
-    dynamicCalendarEvents,
-    refreshBackend,
-    registerAccount: async (p) => {
+  const registerAccount = useCallback(
+    async (p: {
+      name: string;
+      email: string;
+      password: string;
+      city?: string;
+      requestedRole?: "member" | "creator";
+    }) => {
+      const s = stateRef.current;
       const view = await backendClient.register({
         ...p,
         guestProgress: {
-          streakDays: state.streakDays,
-          bestQuizTier: state.bestQuizTier,
-          lastQuranRef: state.lastQuranRef,
-          tasbihTotalToday: state.tasbihTotalToday,
-          hawlHijriMonth: state.hawlHijriMonth,
-          hawlHijriDay: state.hawlHijriDay,
+          streakDays: s.streakDays,
+          bestQuizTier: s.bestQuizTier,
+          lastQuranRef: s.lastQuranRef,
+          tasbihTotalToday: s.tasbihTotalToday,
+          hawlHijriMonth: s.hawlHijriMonth,
+          hawlHijriDay: s.hawlHijriDay,
         },
       });
       setBackend(view);
       awardXp(100, "Account Created — Welcome Bonus!");
     },
-    loginAccount: async (p) => {
-      const view = await backendClient.login(p);
-      setBackend(view);
-      const remoteProg = view.currentUser?.progress;
-      if (remoteProg) {
-        setState((s) => ({
-          ...s,
-          streakDays: Math.max(s.streakDays, remoteProg.streakDays ?? 0),
-          bestQuizTier: Math.max(s.bestQuizTier, remoteProg.bestQuizTier ?? 0),
-          lastQuranRef: remoteProg.lastQuranRef || s.lastQuranRef,
-          tasbihTotalToday: Math.max(s.tasbihTotalToday, remoteProg.tasbihTotalToday ?? 0),
-          hawlHijriMonth: remoteProg.hawlHijriMonth ?? s.hawlHijriMonth,
-          hawlHijriDay: remoteProg.hawlHijriDay ?? s.hawlHijriDay,
-        }));
-      }
-    },
-    switchDemoRole: async (role) => {
-      const view = await backendClient.demoSwitchRole(role);
-      setBackend(view);
-    },
-    logoutAccount: async () => {
-      const view = await backendClient.logout();
-      setBackend(view);
-      setState((s) => ({ ...s, user: null }));
-    },
-    updateMyAccount: async (patch) => {
-      const view = await backendClient.updateMyProfile(patch);
-      setBackend(view);
-    },
+    [awardXp]
+  );
 
-    cmsUpsertAuliya: async (input) => {
+  const loginAccount = useCallback(async (p: { email: string; password: string }) => {
+    const view = await backendClient.login(p);
+    setBackend(view);
+    const remoteProg = view.currentUser?.progress;
+    if (remoteProg) {
+      setState((s) => ({
+        ...s,
+        streakDays: Math.max(s.streakDays, remoteProg.streakDays ?? 0),
+        bestQuizTier: Math.max(s.bestQuizTier, remoteProg.bestQuizTier ?? 0),
+        lastQuranRef: remoteProg.lastQuranRef || s.lastQuranRef,
+        tasbihTotalToday: Math.max(s.tasbihTotalToday, remoteProg.tasbihTotalToday ?? 0),
+        hawlHijriMonth: remoteProg.hawlHijriMonth ?? s.hawlHijriMonth,
+        hawlHijriDay: remoteProg.hawlHijriDay ?? s.hawlHijriDay,
+      }));
+    }
+  }, []);
+
+  const switchDemoRole = useCallback(async (role: UserRole) => {
+    const view = await backendClient.demoSwitchRole(role);
+    setBackend(view);
+  }, []);
+
+  const logoutAccount = useCallback(async () => {
+    const view = await backendClient.logout();
+    setBackend(view);
+    clearPersonalLocalState();
+  }, [clearPersonalLocalState]);
+
+  const updateMyAccount = useCallback(async (patch: { name?: string; title?: string; city?: string }) => {
+    const view = await backendClient.updateMyProfile(patch);
+    setBackend(view);
+  }, []);
+
+  const cmsUpsertAuliya = useCallback(
+    async (
+      input: Partial<ManagedAuliyaRecord> & { name: string; urduName: string; city: string; country: string }
+    ) => {
+      const isNew = !input.id || !backendRef.current.auliyaRecords.some((a) => a.id === input.id);
       const view = await backendClient.upsertAuliya(input);
       setBackend(view);
-      awardXp(backend.gamificationConfig.xpRewards.curatorSubmission, `Saved ${input.name}`);
+      if (isNew) {
+        awardXp(backendRef.current.gamificationConfig.xpRewards.curatorSubmission, `Saved ${input.name}`);
+      }
     },
-    cmsDeleteAuliya: async (id) => {
-      const view = await backendClient.deleteAuliya(id);
-      setBackend(view);
-    },
-    cmsUpsertUrs: async (input) => {
+    [awardXp]
+  );
+
+  const cmsDeleteAuliya = useCallback(async (id: string) => {
+    const view = await backendClient.deleteAuliya(id);
+    setBackend(view);
+  }, []);
+
+  const cmsUpsertUrs = useCallback(
+    async (input: Partial<UrsEventRecord> & { title: string; month: number; day: number }) => {
+      const isNew = !input.id || !backendRef.current.ursEvents.some((u) => u.id === input.id);
       const view = await backendClient.upsertUrs(input);
       setBackend(view);
-      awardXp(45, `Saved Urs: ${input.title}`);
+      if (isNew) {
+        awardXp(45, `Saved Urs: ${input.title}`);
+      }
     },
-    cmsDeleteUrs: async (id) => {
-      const view = await backendClient.deleteUrs(id);
-      setBackend(view);
-    },
-    cmsReviewSubmission: async (p) => {
+    [awardXp]
+  );
+
+  const cmsDeleteUrs = useCallback(async (id: string) => {
+    const view = await backendClient.deleteUrs(id);
+    setBackend(view);
+  }, []);
+
+  const cmsReviewSubmission = useCallback(
+    async (p: {
+      targetType: "auliya" | "urs";
+      id: string;
+      decision: "approve" | "request_changes";
+      reviewNotes?: string;
+    }) => {
       const view = await backendClient.reviewSubmission(p);
       setBackend(view);
     },
-    cmsUpsertBarsi: async (input) => {
+    []
+  );
+
+  const cmsUpsertBarsi = useCallback(
+    async (input: Partial<BarsiRecord> & { personName: string; hijriMonth: number; hijriDay: number }) => {
+      const isNew = !input.id || !backendRef.current.barsiRecords.some((b) => b.id === input.id);
       const view = await backendClient.upsertBarsi(input);
       setBackend(view);
-      awardXp(30, `Saved Barsi: ${input.personName}`);
+      if (isNew) {
+        awardXp(30, `Saved Barsi: ${input.personName}`);
+      }
     },
-    cmsLogBarsiGift: async (p) => {
+    [awardXp]
+  );
+
+  const cmsLogBarsiGift = useCallback(
+    async (p: {
+      barsiId: string;
+      donorName?: string;
+      giftType: BarsiIsalGiftLog["giftType"];
+      count?: number;
+    }) => {
       const view = await backendClient.logBarsiGift(p);
       setBackend(view);
       setState((s) => ({ ...s, barsiFatihaToday: s.barsiFatihaToday + 1 }));
-      awardXp(backend.gamificationConfig.xpRewards.barsiFatihaGift, `Isal-e-Sawab: ${p.giftType}`);
+      const giftKey = `barsi-gift:${p.barsiId}:${p.giftType}`;
+      if (!stateRef.current.xpClaimedKeysToday.includes(giftKey)) {
+        setState((s) => ({ ...s, xpClaimedKeysToday: [...s.xpClaimedKeysToday, giftKey] }));
+        awardXp(backendRef.current.gamificationConfig.xpRewards.barsiFatihaGift, `Isal-e-Sawab: ${p.giftType}`);
+      }
     },
-    cmsToggleBarsiPara: async (p) => {
+    [awardXp]
+  );
+
+  const cmsToggleBarsiPara = useCallback(
+    async (p: {
+      barsiId: string;
+      paraNumber: number;
+      readerName?: string;
+      action?: "claim" | "unclaim" | "reset-cycle";
+    }) => {
       const view = await backendClient.toggleBarsiPara(p);
       setBackend(view);
-      awardXp(30, `Khatm-e-Quran Para ${p.paraNumber}`);
+      if (p.action !== "unclaim" && p.action !== "reset-cycle") {
+        const paraKey = `barsi-para:${p.barsiId}:${p.paraNumber}`;
+        if (!stateRef.current.xpClaimedKeysToday.includes(paraKey)) {
+          setState((s) => ({ ...s, xpClaimedKeysToday: [...s.xpClaimedKeysToday, paraKey] }));
+          awardXp(30, `Khatm-e-Quran Para ${p.paraNumber}`);
+        }
+      }
     },
-    cmsDeleteBarsi: async (id) => {
-      const view = await backendClient.deleteBarsi(id);
-      setBackend(view);
-    },
-    cmsSaveModules: async (modules) => {
-      const view = await backendClient.saveModules(modules);
-      setBackend(view);
-    },
-    cmsSaveZakatConfig: async (zakatConfig) => {
-      const view = await backendClient.saveZakatConfig(zakatConfig);
-      setBackend(view);
-    },
-    cmsSaveGamificationConfig: async (gamificationConfig) => {
-      const view = await backendClient.saveGamificationConfig(gamificationConfig);
-      setBackend(view);
-    },
-    cmsSavePlatformSettings: async (settings) => {
-      const view = await backendClient.savePlatformSettings(settings);
-      setBackend(view);
-    },
-    cmsAdminUpdateUser: async (p) => {
+    [awardXp]
+  );
+
+  const cmsDeleteBarsi = useCallback(async (id: string) => {
+    const view = await backendClient.deleteBarsi(id);
+    setBackend(view);
+  }, []);
+
+  const cmsSaveModules = useCallback(async (modules: ModuleConfigRecord[]) => {
+    const view = await backendClient.saveModules(modules);
+    setBackend(view);
+  }, []);
+
+  const cmsSaveZakatConfig = useCallback(async (zakatConfig: ZakatBackendConfig) => {
+    const view = await backendClient.saveZakatConfig(zakatConfig);
+    setBackend(view);
+  }, []);
+
+  const cmsSaveGamificationConfig = useCallback(async (gamificationConfig: GamificationConfig) => {
+    const view = await backendClient.saveGamificationConfig(gamificationConfig);
+    setBackend(view);
+  }, []);
+
+  const cmsSavePlatformSettings = useCallback(async (settings: Partial<PlatformSettings>) => {
+    const view = await backendClient.savePlatformSettings(settings);
+    setBackend(view);
+  }, []);
+
+  const cmsAdminUpdateUser = useCallback(
+    async (p: {
+      targetUserId: string;
+      role?: UserRole;
+      status?: "active" | "suspended";
+      title?: string;
+    }) => {
       const view = await backendClient.adminUpdateUser(p);
       setBackend(view);
     },
-    cmsVerifyAuditChain: () => backendClient.verifyAuditChain(),
-    cmsExportSnapshot: () => backendClient.exportSnapshotJson(),
-    cmsRestoreSnapshot: async (rawJson) => {
-      const view = await backendClient.restoreSnapshotJson(rawJson);
-      setBackend(view);
-    },
-    cmsResetDatabase: async () => {
-      const view = await backendClient.resetDatabaseToDefaults();
-      setBackend(view);
-    },
+    []
+  );
 
-    totalXp,
-    currentRank,
-    nextRank,
-    rankProgressPct,
-    xpToast,
-    awardXp,
-    claimDailyQuest: (questId, xp, title) => {
-      if (state.claimedQuestsToday.includes(questId)) return;
-      setState((s) => ({
-        ...s,
-        claimedQuestsToday: [...s.claimedQuestsToday, questId],
-      }));
+  const cmsVerifyAuditChain = useCallback(() => backendClient.verifyAuditChain(), []);
+  const cmsExportSnapshot = useCallback(() => backendClient.exportSnapshotJson(), []);
+  const cmsRestoreSnapshot = useCallback(async (rawJson: string) => {
+    const view = await backendClient.restoreSnapshotJson(rawJson);
+    setBackend(view);
+  }, []);
+  const cmsResetDatabase = useCallback(async () => {
+    const view = await backendClient.resetDatabaseToDefaults();
+    setBackend(view);
+  }, []);
+
+  const claimDailyQuest = useCallback(
+    (questId: string, xp: number, title: string) => {
+      if (stateRef.current.claimedQuestsToday.includes(questId)) return;
+      setState((s) =>
+        s.claimedQuestsToday.includes(questId)
+          ? s
+          : { ...s, claimedQuestsToday: [...s.claimedQuestsToday, questId] }
+      );
       awardXp(xp, `Quest Complete: ${title}`);
     },
+    [awardXp]
+  );
 
-    setHilalOffset: (hilalOffset) =>
-      setState((s) => ({ ...s, hilalOffset: Math.max(-2, Math.min(2, hilalOffset)) })),
-    setCity: (city) => setState((s) => ({ ...s, city })),
-    setTimezone,
-    requestGpsLocation,
-    refreshWeather: () => loadWeatherForCoords(state.city.lat, state.city.lng),
-    setQiblaCalibrationOffset: (deg) =>
-      setState((s) => ({ ...s, qiblaCalibrationOffset: Math.max(-30, Math.min(30, deg)) })),
-    setCalcMethod: (calcMethod) => setState((s) => ({ ...s, calcMethod })),
-    updatePrayerSetting: (p, patch) =>
+  const setHilalOffset = useCallback(
+    (hilalOffset: number) =>
+      setState((s) => ({ ...s, hilalOffset: Math.max(-2, Math.min(2, Math.trunc(hilalOffset))) })),
+    []
+  );
+  const setCity = useCallback((city: CityPreset) => setState((s) => ({ ...s, city })), []);
+  const refreshWeather = useCallback(
+    () => loadWeatherForCoords(stateRef.current.city.lat, stateRef.current.city.lng),
+    [loadWeatherForCoords]
+  );
+  const setQiblaCalibrationOffset = useCallback(
+    (deg: number) => setState((s) => ({ ...s, qiblaCalibrationOffset: Math.max(-30, Math.min(30, deg)) })),
+    []
+  );
+  const setCalcMethod = useCallback((calcMethod: CalcMethodId) => setState((s) => ({ ...s, calcMethod })), []);
+  const updatePrayerSetting = useCallback(
+    (p: PrayerName, patch: Partial<PrayerSettingsMap[PrayerName]>) =>
       setState((s) => ({
         ...s,
         hasInteracted: true,
@@ -964,83 +1261,159 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           [p]: { ...s.prayerSettings[p], ...patch },
         },
       })),
-    logSalah: (p, status) => {
-      const prev = state.salahToday[p];
-      setState((s) => ({
-        ...s,
+    []
+  );
+
+  const logSalah = useCallback(
+    (p: PrayerName, status: PrayerLogStatus) => {
+      const s = stateRef.current;
+      const rewards = backendRef.current.gamificationConfig.xpRewards;
+      const baseKey = `salah:${p}:base`;
+      const jamaatKey = `salah:${p}:jamaat`;
+
+      setState((prev) => ({
+        ...prev,
         hasInteracted: true,
-        salahToday: { ...s.salahToday, [p]: status },
+        salahToday: { ...prev.salahToday, [p]: status },
       }));
-      if (prev === "none" && status !== "none") {
-        const reward =
-          status === "jamaat"
-            ? backend.gamificationConfig.xpRewards.salahJamaat
-            : backend.gamificationConfig.xpRewards.salahOnTime;
-        awardXp(reward, `${p.toUpperCase()} Logged (${status})`);
+
+      if (status !== "none") {
+        if (!s.xpClaimedKeysToday.includes(baseKey)) {
+          const reward = status === "jamaat" ? rewards.salahJamaat : rewards.salahOnTime;
+          const newKeys = status === "jamaat" ? [baseKey, jamaatKey] : [baseKey];
+          setState((prev) => ({
+            ...prev,
+            xpClaimedKeysToday: Array.from(new Set([...prev.xpClaimedKeysToday, ...newKeys])),
+          }));
+          awardXp(reward, `${p.toUpperCase()} Logged (${status})`);
+        } else if (status === "jamaat" && !s.xpClaimedKeysToday.includes(jamaatKey)) {
+          const bonusDelta = Math.max(0, rewards.salahJamaat - rewards.salahOnTime);
+          setState((prev) => ({
+            ...prev,
+            xpClaimedKeysToday: Array.from(new Set([...prev.xpClaimedKeysToday, jamaatKey])),
+          }));
+          if (bonusDelta > 0) {
+            awardXp(bonusDelta, `${p.toUpperCase()} Upgraded to Jamaat`);
+          }
+        }
       }
     },
-    toggleSunnah: (id) => {
-      const wasDone = Boolean(state.sunnahChecks[id]);
-      setState((s) => ({
-        ...s,
+    [awardXp]
+  );
+
+  const toggleSunnah = useCallback(
+    (id: string) => {
+      const s = stateRef.current;
+      const wasDone = Boolean(s.sunnahChecks[id]);
+      const sunnahKey = `sunnah:${id}`;
+      setState((prev) => ({
+        ...prev,
         hasInteracted: true,
-        sunnahChecks: { ...s.sunnahChecks, [id]: !s.sunnahChecks[id] },
+        sunnahChecks: { ...prev.sunnahChecks, [id]: !prev.sunnahChecks[id] },
       }));
-      if (!wasDone) {
-        awardXp(backend.gamificationConfig.xpRewards.sunnahCheck, "Sunnah Revived");
+      if (!wasDone && !s.xpClaimedKeysToday.includes(sunnahKey)) {
+        setState((prev) => ({
+          ...prev,
+          xpClaimedKeysToday: Array.from(new Set([...prev.xpClaimedKeysToday, sunnahKey])),
+        }));
+        awardXp(backendRef.current.gamificationConfig.xpRewards.sunnahCheck, "Sunnah Revived");
       }
     },
-    incrementTasbih: (step = 1) => {
-      const nextCount = state.tasbihTotalToday + step;
-      setState((s) => ({
-        ...s,
+    [awardXp]
+  );
+
+  const incrementTasbih = useCallback(
+    (step = 1) => {
+      const safeStep = Math.max(1, Math.min(1000, Math.trunc(Number(step) || 1)));
+      const s = stateRef.current;
+      const prevCount = s.tasbihTotalToday;
+      const nextCount = prevCount + safeStep;
+      setState((prev) => ({
+        ...prev,
         hasInteracted: true,
-        tasbihTotalToday: s.tasbihTotalToday + step,
+        tasbihTotalToday: prev.tasbihTotalToday + safeStep,
       }));
-      if (nextCount > 0 && nextCount % 33 === 0) {
-        awardXp(backend.gamificationConfig.xpRewards.tasbihMilestone, `${nextCount} Tasbihat Milestone`);
+      const prevMilestone = Math.floor(prevCount / 33);
+      const nextMilestone = Math.floor(nextCount / 33);
+      if (nextMilestone > prevMilestone) {
+        const milestoneKey = `tasbih:${nextMilestone}`;
+        if (!s.xpClaimedKeysToday.includes(milestoneKey)) {
+          setState((prev) => ({
+            ...prev,
+            xpClaimedKeysToday: Array.from(new Set([...prev.xpClaimedKeysToday, milestoneKey])),
+          }));
+          awardXp(
+            backendRef.current.gamificationConfig.xpRewards.tasbihMilestone,
+            `${nextMilestone * 33} Tasbihat Milestone`
+          );
+        }
       }
     },
-    resetTasbihToday: () => setState((s) => ({ ...s, tasbihTotalToday: 0 })),
-    setActiveLitany: (activeLitanyId, tasbihTarget) =>
-      setState((s) => ({ ...s, activeLitanyId, tasbihTarget })),
-    addIlmPoints: (pts, quizTier) => {
-      setState((s) => ({
-        ...s,
-        hasInteracted: true,
-        ilmPoints: s.ilmPoints + pts,
-        bestQuizTier: quizTier ? Math.max(s.bestQuizTier, quizTier) : s.bestQuizTier,
-      }));
-      if (pts > 0) {
-        backendClient.updateMyProfile({ xpDelta: pts }).then((v) => {
+    [awardXp]
+  );
+
+  const resetTasbihToday = useCallback(() => setState((s) => ({ ...s, tasbihTotalToday: 0 })), []);
+  const setActiveLitany = useCallback(
+    (activeLitanyId: string, tasbihTarget: number) =>
+      setState((s) => ({ ...s, activeLitanyId, tasbihTarget: Math.max(1, Math.trunc(tasbihTarget) || 100) })),
+    []
+  );
+
+  const addIlmPoints = useCallback((pts: number, quizTier?: number) => {
+    const safePts = Number.isFinite(pts) && pts > 0 ? Math.round(pts) : 0;
+    const safeTier =
+      typeof quizTier === "number" && Number.isFinite(quizTier)
+        ? Math.max(0, Math.min(15, Math.trunc(quizTier)))
+        : undefined;
+    setState((s) => ({
+      ...s,
+      hasInteracted: true,
+      ilmPoints: s.ilmPoints + safePts,
+      bestQuizTier: safeTier ? Math.max(s.bestQuizTier, safeTier) : s.bestQuizTier,
+    }));
+    if (safePts > 0) {
+      backendClient
+        .updateMyProfile({ xpDelta: safePts })
+        .then((v) => {
           if (v.currentUser) setBackend(v);
-        }).catch(() => null);
-      }
-    },
-    logQuranAyah: (ref) =>
-      setState((s) => ({
+        })
+        .catch(() => null);
+    }
+  }, []);
+
+  const logQuranAyah = useCallback((ref: string) => {
+    setState((s) => {
+      const alreadyLogged = s.loggedAyahsToday.includes(ref);
+      return {
         ...s,
         hasInteracted: true,
         lastQuranRef: ref,
-        quranVersesToday: s.quranVersesToday + 1,
-      })),
-    logSajda: (ref, action) =>
-      setState((s) => {
-        if (action === "now") {
-          return {
-            ...s,
-            hasInteracted: true,
-            sajdaCompleted: Array.from(new Set([...s.sajdaCompleted, ref])),
-            sajdaQueue: s.sajdaQueue.filter((x) => x !== ref),
-          };
-        }
+        quranVersesToday: alreadyLogged ? s.quranVersesToday : s.quranVersesToday + 1,
+        loggedAyahsToday: alreadyLogged ? s.loggedAyahsToday : [...s.loggedAyahsToday, ref],
+      };
+    });
+  }, []);
+
+  const logSajda = useCallback((ref: string, action: "now" | "defer") => {
+    setState((s) => {
+      if (action === "now") {
         return {
           ...s,
           hasInteracted: true,
-          sajdaQueue: Array.from(new Set([...s.sajdaQueue, ref])),
+          sajdaCompleted: Array.from(new Set([...s.sajdaCompleted, ref])),
+          sajdaQueue: s.sajdaQueue.filter((x) => x !== ref),
         };
-      }),
-    decrementQazaUmri: (p) =>
+      }
+      return {
+        ...s,
+        hasInteracted: true,
+        sajdaQueue: Array.from(new Set([...s.sajdaQueue, ref])),
+      };
+    });
+  }, []);
+
+  const decrementQazaUmri = useCallback(
+    (p: PrayerName | "witr") =>
       setState((s) => ({
         ...s,
         hasInteracted: true,
@@ -1049,46 +1422,236 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           [p]: Math.max(0, s.qazaUmriRemaining[p] - 1),
         },
       })),
-    setQazaUmri: (counts) =>
-      setState((s) => ({ ...s, hasInteracted: true, qazaUmriRemaining: { ...counts } })),
-    setHawlDate: (hawlHijriMonth, hawlHijriDay) =>
-      setState((s) => ({ ...s, hawlHijriMonth, hawlHijriDay })),
-    addFamilyBarsi: (b) => {
-      backendClient
-        .upsertBarsi({
-          personName: b.personName,
-          hijriMonth: b.hijriMonth,
-          hijriDay: b.hijriDay,
-          relation: b.relation,
-          visibility: "private",
-        })
-        .then((view) => setBackend(view))
-        .catch(() => {
-          setState((s) => ({
-            ...s,
-            familyBarsis: [...s.familyBarsis, { ...b, id: `b-${Date.now()}` }],
-          }));
-        });
-    },
-    upsertCustomAuliya: (a, actorNote) => {
-      backendClient
-        .upsertAuliya({ ...a, createdByName: actorNote })
-        .then((view) => setBackend(view))
-        .catch(() => {
-          setState((s) => ({
-            ...s,
-            customAuliya: [...s.customAuliya.filter((x) => x.id !== a.id), a],
-          }));
-        });
-    },
-    signInUser: (user) => setState((s) => ({ ...s, user })),
-    signOutUser: () => {
-      backendClient.logout().then((v) => setBackend(v)).catch(() => null);
-      setState((s) => ({ ...s, user: null }));
-    },
-  };
+    []
+  );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  const setQazaUmri = useCallback(
+    (counts: Record<PrayerName | "witr", number>) =>
+      setState((s) => ({ ...s, hasInteracted: true, qazaUmriRemaining: { ...counts } })),
+    []
+  );
+
+  const setHawlDate = useCallback(
+    (hawlHijriMonth: number, hawlHijriDay: number) =>
+      setState((s) => ({
+        ...s,
+        hawlHijriMonth: Math.max(1, Math.min(12, Math.trunc(hawlHijriMonth))),
+        hawlHijriDay: Math.max(1, Math.min(30, Math.trunc(hawlHijriDay))),
+      })),
+    []
+  );
+
+  const addFamilyBarsi = useCallback((b: Omit<FamilyBarsi, "id">) => {
+    backendClient
+      .upsertBarsi({
+        personName: b.personName,
+        hijriMonth: b.hijriMonth,
+        hijriDay: b.hijriDay,
+        relation: b.relation,
+        visibility: "private",
+      })
+      .then((view) => setBackend(view))
+      .catch(() => {
+        setState((s) => ({
+          ...s,
+          familyBarsis: [...s.familyBarsis, { ...b, id: `b-${Date.now()}` }],
+        }));
+      });
+  }, []);
+
+  const upsertCustomAuliya = useCallback((a: AuliyaProfile, actorNote: string) => {
+    backendClient
+      .upsertAuliya({ ...a, createdByName: actorNote })
+      .then((view) => setBackend(view))
+      .catch(() => {
+        setState((s) => ({
+          ...s,
+          customAuliya: [...s.customAuliya.filter((x) => x.id !== a.id), a],
+        }));
+      });
+  }, []);
+
+  const signInUser = useCallback((user: AppUser) => setState((s) => ({ ...s, user })), []);
+  const signOutUser = useCallback(() => {
+    backendClient
+      .logout()
+      .then((v) => setBackend(v))
+      .catch(() => null);
+    clearPersonalLocalState();
+  }, [clearPersonalLocalState]);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      ...state,
+      familyBarsis: unifiedFamilyBarsis,
+      auditLogs: unifiedAuditLogs,
+      user: unifiedUser,
+      hydrated,
+      now,
+      cityHour,
+      hijri,
+      schedule,
+      allAuliya,
+      rings,
+      weather,
+      weatherLoading,
+      weatherError,
+      gpsLoading,
+      gpsError,
+
+      themeMeta,
+      setTheme,
+      toggleDarkLight,
+      setLang,
+
+      backend,
+      backendLoading,
+      authUser: backend.currentUser,
+      dynamicCalendarEvents,
+      refreshBackend,
+      registerAccount,
+      loginAccount,
+      switchDemoRole,
+      logoutAccount,
+      updateMyAccount,
+
+      cmsUpsertAuliya,
+      cmsDeleteAuliya,
+      cmsUpsertUrs,
+      cmsDeleteUrs,
+      cmsReviewSubmission,
+      cmsUpsertBarsi,
+      cmsLogBarsiGift,
+      cmsToggleBarsiPara,
+      cmsDeleteBarsi,
+      cmsSaveModules,
+      cmsSaveZakatConfig,
+      cmsSaveGamificationConfig,
+      cmsSavePlatformSettings,
+      cmsAdminUpdateUser,
+      cmsVerifyAuditChain,
+      cmsExportSnapshot,
+      cmsRestoreSnapshot,
+      cmsResetDatabase,
+
+      totalXp,
+      currentRank,
+      nextRank,
+      rankProgressPct,
+      xpToast,
+      awardXp,
+      claimDailyQuest,
+
+      setHilalOffset,
+      setCity,
+      setTimezone,
+      requestGpsLocation,
+      refreshWeather,
+      setQiblaCalibrationOffset,
+      setCalcMethod,
+      updatePrayerSetting,
+      logSalah,
+      toggleSunnah,
+      incrementTasbih,
+      resetTasbihToday,
+      setActiveLitany,
+      addIlmPoints,
+      logQuranAyah,
+      logSajda,
+      decrementQazaUmri,
+      setQazaUmri,
+      setHawlDate,
+      addFamilyBarsi,
+      upsertCustomAuliya,
+      signInUser,
+      signOutUser,
+    }),
+    [
+      state,
+      unifiedFamilyBarsis,
+      unifiedAuditLogs,
+      unifiedUser,
+      hydrated,
+      now,
+      cityHour,
+      hijri,
+      schedule,
+      allAuliya,
+      rings,
+      weather,
+      weatherLoading,
+      weatherError,
+      gpsLoading,
+      gpsError,
+      themeMeta,
+      setTheme,
+      toggleDarkLight,
+      setLang,
+      backend,
+      backendLoading,
+      dynamicCalendarEvents,
+      refreshBackend,
+      registerAccount,
+      loginAccount,
+      switchDemoRole,
+      logoutAccount,
+      updateMyAccount,
+      cmsUpsertAuliya,
+      cmsDeleteAuliya,
+      cmsUpsertUrs,
+      cmsDeleteUrs,
+      cmsReviewSubmission,
+      cmsUpsertBarsi,
+      cmsLogBarsiGift,
+      cmsToggleBarsiPara,
+      cmsDeleteBarsi,
+      cmsSaveModules,
+      cmsSaveZakatConfig,
+      cmsSaveGamificationConfig,
+      cmsSavePlatformSettings,
+      cmsAdminUpdateUser,
+      cmsVerifyAuditChain,
+      cmsExportSnapshot,
+      cmsRestoreSnapshot,
+      cmsResetDatabase,
+      totalXp,
+      currentRank,
+      nextRank,
+      rankProgressPct,
+      xpToast,
+      awardXp,
+      claimDailyQuest,
+      setHilalOffset,
+      setCity,
+      setTimezone,
+      requestGpsLocation,
+      refreshWeather,
+      setQiblaCalibrationOffset,
+      setCalcMethod,
+      updatePrayerSetting,
+      logSalah,
+      toggleSunnah,
+      incrementTasbih,
+      resetTasbihToday,
+      setActiveLitany,
+      addIlmPoints,
+      logQuranAyah,
+      logSajda,
+      decrementQazaUmri,
+      setQazaUmri,
+      setHawlDate,
+      addFamilyBarsi,
+      upsertCustomAuliya,
+      signInUser,
+      signOutUser,
+    ]
+  );
+
+  return (
+    <LiveClockProvider>
+      <AppContext.Provider value={value}>{children}</AppContext.Provider>
+    </LiveClockProvider>
+  );
 }
 
 export function useApp() {

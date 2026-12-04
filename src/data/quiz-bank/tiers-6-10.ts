@@ -225,19 +225,19 @@ export const TIERS_6_TO_10: QuizQuestion[] = [
     tier: 6,
     category: "Lives of the Auliya",
     question:
-      "Who was the premier Khalifa of Khwaja Moinuddin Chishti Ajmeri whose blessed sanctuary in Mehrauli (Delhi Sharif) became the spiritual heart of the Delhi Sultanate?",
+      "Which devoted Khalifa of Khwaja Moinuddin Chishti Ajmeri was honored with the title 'Sultan-ut-Tarikin' (King of the Renunciants), living humbly in Nagaur by farming a single bigha of land and refusing royal stipends?",
     options: [
       "Shaykh Hamiduddin Suwali Nagauri",
-      "Khwaja Qutbuddin Bakhtiyar Kaki",
       "Hazrat Amir Khusrau Dehlavi",
       "Khwaja Baqi Billah Berang",
+      "Shaykh Burhanuddin Gharib",
     ],
-    correctIdx: 1,
+    correctIdx: 0,
     isharaHint:
-      "Born in Ush (Fergana), he was the Pir-o-Murshid of Baba Fariduddin Mas'ud Ganj Shakar.",
-    communityPoll: [6, 83, 7, 4],
+      "Born in Delhi and settling in the village of Suwal near Nagaur (Rajasthan), he was the first major Chishti saint born in India.",
+    communityPoll: [79, 8, 6, 7],
     proofExplanation:
-      "Hazrat Khwaja Qutbuddin Bakhtiyar Kaki Ushi (رحمة الله عليه, wisal 14 Rabi' al-Awwal 633 AH) succeeded Gharib Nawaz in Delhi Sharif and trained Baba Farid Ganj Shakar.",
+      "Hazrat Shaykh Hamiduddin Suwali Nagauri (رحمة الله عليه, d. 673 AH) earned the title Sultan-ut-Tarikin from Gharib Nawaz for his extraordinary asceticism, contentment, and steadfast refusal of royal patronage.",
     proofLink: "/auliya",
     proofLinkLabel: "Trace the Chishti Shajrah",
   },

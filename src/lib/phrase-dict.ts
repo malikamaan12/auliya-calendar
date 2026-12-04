@@ -81,7 +81,7 @@ export const UI_PHRASES: Record<string, PhraseRow> = {
   "Iftar": row("افطار", "الإفطار", "Iftar", "इफ़्तार", "İftar", "ইফতার", "افطار", "Buka Puasa", "Iftar"),
   "Zawal": row("زوال", "الزوال", "Zawal", "ज़वाल", "Kerahat (İstiva)", "যাওয়াল", "زوال", "Zawal", "Zawal"),
   "With Jamaat": row("باجماعت", "مع الجماعة", "Ba-Jamaat", "जमाअत के साथ", "Cemaatle", "জামাতের সাথে", "با جماعت", "Berjamaah", "En congrégation"),
-  "Jamaat": row("باجماعت", "جماعة", "Jamaat", "जमाअत", "Cemaat", "জামাত", "جماعت", "Jamaah", "Congrégation"),
+  "Jamaat": row("جماعت", "جماعة", "Jamaat", "जमाअत", "Cemaat", "জামাত", "جماعت", "Jamaah", "Congrégation"),
   "On Time": row("بروقت", "في الوقت", "Waqt Par", "समय पर", "Vaktinde", "সময়মতো", "در وقت", "Tepat Waktu", "À l'heure"),
   "Qaza": row("قضا", "قضاء", "Qaza", "क़ज़ा", "Kaza", "কাযা", "قضا", "Qadha", "Qada"),
   "Unlogged": row("درج نہیں", "غير مسجل", "Darj Nahin", "दर्ज नहीं", "Kaydedilmedi", "অলিখিত", "ثبت نشده", "Belum Dicatat", "Non noté"),
@@ -162,7 +162,7 @@ export const UI_PHRASES: Record<string, PhraseRow> = {
 
   // Zakat, Fitrah & Ushr Phrases
   "Zakat Calculator": row("زکوٰۃ کیلکولیٹر", "حاسبة الزكاة", "Zakat Calculator", "ज़कात कैलकुलेटर", "Zekât Hesaplayıcı", "যাকাত ক্যালকুলেটর", "محاسبه‌گر زکات", "Kalkulator Zakat", "Calculateur de Zakat"),
-  "Hawl & Payments": row("حول اور ادائیگی", "الحول والمدفوعات", "Hawl & Adaigi", "हौल और भुगतान", "Havelân-ı Havl ve Ödemeler", "বর্ষপূর্তি ও পরিশোধ", "سال خمسی/زکات و پرداخت‌ها", "Haul & Pembayaran", "Hawl & Paiements"),
+  "Hawl & Payments": row("حول اور ادائیگی", "الحول والمدفوعات", "Hawl & Adaigi", "हौल और भुगतान", "Havelân-ı Havl ve Ödemeler", "বর্ষপূর্তি ও পরিশোধ", "حَول زکات و پرداخت‌ها", "Haul & Pembayaran", "Hawl & Paiements"),
   "Fitrah & Fidyah": row("صدقۂ فطر و فدیہ", "صدقة الفطر والفدية", "Sadqa-e-Fitr & Fidyah", "सदक़ा-ए-फ़ित्र व फ़िदया", "Fitre ve Fidye", "সদকাতুল ফিতর ও ফিদইয়া", "زکات فطره و فدیه", "Zakat Fitrah & Fidyah", "Fitrah & Fidyah"),
   "Ushr & Rulings": row("عشر اور فقہی مسائل", "العشر والأحكام", "Ushr & Masail", "उश्र व मसाइल", "Öşür ve Hükümler", "উশর ও মাসায়েল", "عشر و احکام", "Usyur & Hukum", "Oushr & Règles"),
   "Above Nisab": row("صاحبِ نصاب", "فوق النصاب", "Sahib-e-Nisab", "साहिब-ए-निसाब", "Nisap Üzeri", "সাহেবে নিসাব", "واجد نصاب", "Wajib Zakat (Nisab)", "Au-dessus du Nisab"),
@@ -347,7 +347,7 @@ export const UI_PHRASES: Record<string, PhraseRow> = {
   "New Game": row("نیا مقابلہ", "مسابقة جديدة", "Naya Muqabla", "नया खेल", "Yeni Oyun", "নতুন খেলা", "مسابقه جدید", "Permainan Baru", "Nouvelle Partie"),
 
   // Zakat & Barsi Tabs
-  "Hawl & Payment Ledger": row("سالِ زکوٰۃ اور ادائیگی ریکارڈ", "الحول وسجل المدفوعات", "Hawl & Adaigi खाता", "हौल और भुगतान खाता", "Havl ve Ödeme Defteri", "বর্ষপূর্তি ও পরিশোধ খাতা", "سال زکوی و دفتر پرداخت‌ها", "Haul & Catatan Pembayaran", "Hawl & Registre des Paiements"),
+  "Hawl & Payment Ledger": row("سالِ زکوٰۃ اور ادائیگی ریکارڈ", "الحول وسجل المدفوعات", "Hawl & Adaigi Khata", "हौल और भुगतान खाता", "Havl ve Ödeme Defteri", "বর্ষপূর্তি ও পরিশোধ খাতা", "حَول زکات و دفتر پرداخت‌ها", "Haul & Catatan Pembayaran", "Hawl & Registre des Paiements"),
   "Fitrah, Fidyah & Kaffarah": row("صدقۂ فطر، فدیہ اور کفارہ", "صدقة الفطر والفدية والكفارة", "Fitrah, Fidyah & Kaffarah", "फ़ितरा, फ़िदया व कफ़्फ़ारा", "Fitre, Fidye ve Kefaret", "ফিতরা, ফিদইয়া ও কাফফারা", "فطریه، فدیه و کفاره", "Fitrah, Fidyah & Kafarat", "Fitrah, Fidyah & Kaffarah"),
   "Ushr & Masarif Guide": row("عشر اور مصارفِ زکوٰۃ", "العشر ومصارف الزكاة", "Ushr & Masarif", "उश्र व मसारिफ़", "Öşür ve Zekât Rehberi", "উশর ও যাকাতের খাত", "عشر و مصارف زکات", "Usyur & Mustahik", "Oushr & Bénéficiaires"),
   "Gold Vault": row("سونے کی مالیت", "الذهب", "Sona", "सोना", "Altın", "স্বর্ণ", "طلا", "Emas", "Or"),
@@ -368,6 +368,11 @@ export const UI_PHRASES: Record<string, PhraseRow> = {
   "My Family (Private)": row("میرا خاندان (ذاتی)", "عائلتي (خاص)", "Mera Khandan", "मेरा परिवार (निजी)", "Ailem (Özel)", "আমার পরিবার (ব্যক্তিগত)", "خانواده من (خصوصی)", "Keluarga Saya (Pribadi)", "Ma Famille (Privé)"),
   "Community Endowment": row("اجتماعی ایصالِ ثواب", "الوقف الجماعي", "Ijtimai Isal-e-Sawab", "सामूहिक ईसाल-ए-सवाब", "Topluluk Hatmi", "সম্মিলিত ঈসালে সওয়াব", "ایصال ثواب عمومی", "Khataman Bersama", "Dotation Communautaire"),
 
+  // Additional UI labels
+  "Loading…": row("لوڈ ہو رہا ہے…", "جار التحميل…", "Load ho raha hai…", "लोड हो रहा है…", "Yükleniyor…", "লোড হচ্ছে…", "در حال بارگذاری…", "Memuat…", "Chargement…"),
+  "days": row("دن", "أيام", "din", "दिन", "gün", "দিন", "روز", "hari", "jours"),
+  "Guest": row("مہمان", "ضيف", "Mehmaan", "अतिथि", "Misafir", "অতিথি", "مهمان", "Tamu", "Invité"),
+
   // Sanctuary Studio (Admin) Clean Labels
   "Account & RBAC Matrix": row("اکاؤنٹ اور اختیارات", "الحساب والصلاحيات", "Account & Ikhtiyarat", "अकाउंट व अधिकार", "Hesap ve Yetkiler", "অ্যাকাউন্ট ও অনুমতি", "حساب و دسترسی‌ها", "Akun & Akses", "Compte & Accès"),
   "Auliya Allah CMS": row("تذکرۂ اولیاء", "ملفات الأولياء", "Tazkirah Auliya", "औलिया प्रोफ़ाइल", "Evliya Profilleri", "আউলিয়া প্রোফাইল", "پرونده اولیاء", "Profil Auliya", "Profils Auliya"),
@@ -387,34 +392,35 @@ const PATTERN_WORDS = {
   verses: row("آیات", "آيات", "Aayaat", "आयतें", "Âyet", "আয়াত", "آیات", "Ayat", "Versets"),
   step: row("مرحلہ", "الخطوة", "Marhala", "चरण", "Adım", "ধাপ", "مرحله", "Langkah", "Étape"),
   tier: row("درجہ", "المستوى", "Darja", "स्तर", "Seviye", "স্তর", "سطح", "Tingkat", "Niveau"),
-  today: row("آج", "اليوم", "Aaj", "आज", "Bugün", "আজ", "امروز", "Hari Ini", "Aujourd'hui"),
 };
 
 /**
- * Translates an English UI phrase or dynamic short label into any of the 10 supported languages.
+ * Translates an English UI phrase or dynamic short label into any of the 10 supported languages,
+ * preserving surrounding whitespace for every exact and pattern match.
  */
 export function translatePhrase(lang: LangCode, input: string): string {
   if (!input || lang === "en") return input;
   const trimmed = input.trim();
   if (!trimmed) return input;
 
+  const leading = input.match(/^\s*/)?.[0] || "";
+  const trailing = input.match(/\s*$/)?.[0] || "";
+
   const exact = UI_PHRASES[trimmed] || CASE_INSENSITIVE_MAP.get(trimmed.toLowerCase());
   if (exact) {
-    const leading = input.match(/^\s*/)?.[0] || "";
-    const trailing = input.match(/\s*$/)?.[0] || "";
     return `${leading}${exact[lang]}${trailing}`;
   }
 
   // Pattern: "Page 14" / "Mushaf Page 14"
   const pageMatch = trimmed.match(/^(?:Mushaf\s+)?Page\s+(\d+)$/i);
   if (pageMatch) {
-    return `${PATTERN_WORDS.page[lang]} ${pageMatch[1]}`;
+    return `${leading}${PATTERN_WORDS.page[lang]} ${pageMatch[1]}${trailing}`;
   }
 
   // Pattern: "Para 3" / "Juz 3"
   const paraMatch = trimmed.match(/^(?:Para|Juz)\s+(\d+)$/i);
   if (paraMatch) {
-    return `${PATTERN_WORDS.para[lang]} ${paraMatch[1]}`;
+    return `${leading}${PATTERN_WORDS.para[lang]} ${paraMatch[1]}${trailing}`;
   }
 
   // Pattern: "MECCAN • 7 VERSES" or "Medinian • 286 Verses"
@@ -422,26 +428,27 @@ export function translatePhrase(lang: LangCode, input: string): string {
   if (revMatch) {
     const originKey = revMatch[1].toLowerCase() === "meccan" ? "Meccan" : "Medinan";
     const origin = UI_PHRASES[originKey][lang];
-    return `${origin} • ${revMatch[2]} ${PATTERN_WORDS.verses[lang]}`;
+    return `${leading}${origin} • ${revMatch[2]} ${PATTERN_WORDS.verses[lang]}${trailing}`;
   }
 
   // Pattern: "7 Verses"
   const versesMatch = trimmed.match(/^(\d+)\s*Verses$/i);
   if (versesMatch) {
-    return `${versesMatch[1]} ${PATTERN_WORDS.verses[lang]}`;
+    return `${leading}${versesMatch[1]} ${PATTERN_WORDS.verses[lang]}${trailing}`;
   }
 
   // Pattern: "Step 2" or "Tier 4"
   const stepMatch = trimmed.match(/^Step\s+(\d+)$/i);
   if (stepMatch) {
-    return `${PATTERN_WORDS.step[lang]} ${stepMatch[1]}`;
+    return `${leading}${PATTERN_WORDS.step[lang]} ${stepMatch[1]}${trailing}`;
   }
 
   const tierMatch = trimmed.match(/^Tier\s+(\d+)(?:\/(\d+))?$/i);
   if (tierMatch) {
-    return tierMatch[2]
+    const body = tierMatch[2]
       ? `${PATTERN_WORDS.tier[lang]} ${tierMatch[1]}/${tierMatch[2]}`
       : `${PATTERN_WORDS.tier[lang]} ${tierMatch[1]}`;
+    return `${leading}${body}${trailing}`;
   }
 
   return input;

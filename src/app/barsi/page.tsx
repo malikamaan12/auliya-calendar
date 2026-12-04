@@ -28,7 +28,9 @@ import {
   Lock,
   MapPin,
   Moon,
+  RotateCcw,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
@@ -43,7 +45,7 @@ import {
   BarsiRecord,
   hasPermission,
 } from "@/lib/backend-types";
-import { HIJRI_MONTHS } from "@/lib/hijri";
+import { HIJRI_MONTHS, hijriDaysUntil } from "@/lib/hijri";
 import { formatLocalizedHijriMonth, LangCode, t, tp } from "@/lib/i18n";
 import { JUZ_LIST, toArabicIndicDigits } from "@/data/quran";
 import { TASBIH_LITANIES } from "@/data/fiqh-hadith";
@@ -726,18 +728,6 @@ const SACRED_ISAL_OCCASIONS: Record<number, { day: number; label: string }[]> = 
   12: [{ day: 10, label: "10 Dhu al-Hijjah — Eid-ul-Adha Qurbani Isal-e-Sawab Share" }],
 };
 
-function hijriDaysUntil(
-  currentMonth: number,
-  currentDay: number,
-  targetMonth: number,
-  targetDay: number
-): number {
-  if (currentMonth === targetMonth && currentDay === targetDay) return 0;
-  const toLinear = (m: number, d: number) => (m - 1) * 30 + d;
-  const diff = (toLinear(targetMonth, targetDay) - toLinear(currentMonth, currentDay) + 360) % 360;
-  return diff === 0 ? 360 : diff;
-}
-
 function formatGiftRelativeTime(isoString: string, nowDate: Date): string {
   const parsed = Date.parse(isoString);
   if (Number.isNaN(parsed)) return "Recently";
@@ -754,7 +744,7 @@ function formatGiftRelativeTime(isoString: string, nowDate: Date): string {
   });
 }
 
-function createEmptyDraft(defaultMonth: number, defaultDay: number, isSignedIn: boolean): BarsiFormDraft {
+function createEmptyDraft(defaultMonth: number, defaultDay: number): BarsiFormDraft {
   return {
     personName: "",
     urduName: "",
@@ -767,7 +757,7 @@ function createEmptyDraft(defaultMonth: number, defaultDay: number, isSignedIn: 
     restingPlaceCity: "",
     favoriteWird: "Surah Yasin, 3x Surah Al-Ikhlas & Durood-e-Pak",
     memoryNote: "",
-    visibility: isSignedIn ? "private" : "private",
+    visibility: "private",
   };
 }
 
@@ -848,16 +838,19 @@ function BarsiSanctuaryInner() {
   // Khatm board state
   const [paraFilter, setParaFilter] = useState<ParaFilterMode>("all");
   const [togglingPara, setTogglingPara] = useState<number | null>(null);
+  const [resettingCycle, setResettingCycle] = useState<boolean>(false);
+  const [confirmResetCycle, setConfirmResetCycle] = useState<boolean>(false);
 
   // Gift animation & action states
   const [sendingGiftType, setSendingGiftType] = useState<string | null>(null);
   const [noorCelebration, setNoorCelebration] = useState<NoorCelebration | null>(null);
   const celebrationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Modal & delete confirmation states
   const [modalOpen, setModalOpen] = useState<boolean>(false);
   const [formDraft, setFormDraft] = useState<BarsiFormDraft>(() =>
-    createEmptyDraft(hijri.month, hijri.day, Boolean(authUser))
+    createEmptyDraft(hijri.month, hijri.day)
   );
   const [savingDraft, setSavingDraft] = useState<boolean>(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -880,6 +873,9 @@ function BarsiSanctuaryInner() {
     return () => {
       if (celebrationTimerRef.current) {
         clearTimeout(celebrationTimerRef.current);
+      }
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
@@ -1043,14 +1039,16 @@ function BarsiSanctuaryInner() {
 
   const handleTogglePara = useCallback(
     async (paraNumber: number) => {
-      if (!activeBarsi || togglingPara !== null) return;
+      if (!activeBarsi || togglingPara !== null || resettingCycle) return;
       const wasCompleted = Boolean(activeBarsi.khatmParas?.[String(paraNumber)]);
       setTogglingPara(paraNumber);
+      setConfirmResetCycle(false);
       try {
         await cmsToggleBarsiPara({
           barsiId: activeBarsi.id,
           paraNumber,
           readerName: effectiveReaderName.trim() || "Family Reader",
+          action: wasCompleted ? "unclaim" : "claim",
         });
         if (!wasCompleted) {
           triggerNoorBurst(`Khatm-e-Quran Para ${paraNumber}`, activeBarsi.personName);
@@ -1061,14 +1059,21 @@ function BarsiSanctuaryInner() {
         setTogglingPara(null);
       }
     },
-    [activeBarsi, cmsToggleBarsiPara, effectiveReaderName, togglingPara, triggerNoorBurst]
+    [
+      activeBarsi,
+      cmsToggleBarsiPara,
+      effectiveReaderName,
+      resettingCycle,
+      togglingPara,
+      triggerNoorBurst,
+    ]
   );
 
   const openCreateModal = useCallback(() => {
     setFormError(null);
-    setFormDraft(createEmptyDraft(hijri.month, hijri.day, Boolean(authUser)));
+    setFormDraft(createEmptyDraft(hijri.month, hijri.day));
     setModalOpen(true);
-  }, [hijri.month, hijri.day, authUser]);
+  }, [hijri.month, hijri.day]);
 
   const openEditModal = useCallback((rec: BarsiRecord) => {
     setFormError(null);
@@ -1130,7 +1135,10 @@ function BarsiSanctuaryInner() {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(text).catch(() => null);
       setCopiedKey(key);
-      setTimeout(() => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
         setCopiedKey((curr) => (curr === key ? null : curr));
       }, 2200);
     }
@@ -1150,6 +1158,49 @@ function BarsiSanctuaryInner() {
       isFullKhatm: completedCount >= 30,
     };
   }, [activeBarsi]);
+
+  const handleCopyKhatmInviteLink = useCallback(() => {
+    if (!activeBarsi || typeof window === "undefined") return;
+    const inviteUrl = `${window.location.origin}${window.location.pathname}?tab=khatm&id=${encodeURIComponent(
+      activeBarsi.id
+    )}`;
+    handleCopyText("khatm-invite", inviteUrl);
+  }, [activeBarsi, handleCopyText]);
+
+  const handleResetKhatmCycle = useCallback(async () => {
+    if (!activeBarsi || resettingCycle) return;
+    if (
+      activeKhatmStats.completedCount > 0 &&
+      activeKhatmStats.completedCount < 30 &&
+      !confirmResetCycle
+    ) {
+      setConfirmResetCycle(true);
+      return;
+    }
+    setResettingCycle(true);
+    setConfirmResetCycle(false);
+    try {
+      await cmsToggleBarsiPara({
+        barsiId: activeBarsi.id,
+        paraNumber: 1,
+        readerName: effectiveReaderName.trim() || "Family Reader",
+        action: "reset-cycle",
+      });
+      triggerNoorBurst("New 30-Para Khatm Cycle Ready", activeBarsi.personName);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Could not reset Khatm cycle.");
+    } finally {
+      setResettingCycle(false);
+    }
+  }, [
+    activeBarsi,
+    activeKhatmStats.completedCount,
+    cmsToggleBarsiPara,
+    confirmResetCycle,
+    effectiveReaderName,
+    resettingCycle,
+    triggerNoorBurst,
+  ]);
 
   const visibleJuzList = useMemo(() => {
     return JUZ_LIST.filter((juz) => {
@@ -1224,20 +1275,53 @@ function BarsiSanctuaryInner() {
     }
     setCompletedSteps(allChecked);
 
+    const xpKey = `auliya_barsi_fatiha_xp_${hijri.year}-${hijri.month}-${hijri.day}`;
+    let alreadyClaimedXpToday = false;
+    try {
+      if (typeof window !== "undefined") {
+        alreadyClaimedXpToday = localStorage.getItem(xpKey) === "1";
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     if (activeBarsi) {
-      await cmsLogBarsiGift({
-        barsiId: activeBarsi.id,
-        donorName: effectiveDonorName.trim() || "Devoted Believer",
-        giftType: "Surah Al-Fatihah",
-        count: 1,
-      });
-      awardXp(25, "Mukammal Tariqa-e-Fatiha Mastery Bonus");
+      if (!sendingGiftType) {
+        setSendingGiftType("Surah Al-Fatihah");
+        try {
+          await cmsLogBarsiGift({
+            barsiId: activeBarsi.id,
+            donorName: effectiveDonorName.trim() || "Devoted Believer",
+            giftType: "Surah Al-Fatihah",
+            count: 1,
+          });
+        } catch (err) {
+          setFormError(err instanceof Error ? err.message : "Could not log Fatiha gift.");
+        } finally {
+          setSendingGiftType(null);
+        }
+      }
+      if (!alreadyClaimedXpToday) {
+        awardXp(25, "Mukammal Tariqa-e-Fatiha Mastery Bonus");
+        try {
+          if (typeof window !== "undefined") localStorage.setItem(xpKey, "1");
+        } catch {
+          // ignore
+        }
+      }
       triggerNoorBurst(
         "Mukammal Tariqa-e-Fatiha & Dua-e-Bakhshish",
         activeBarsi.personName
       );
     } else {
-      awardXp(35, "Completed Mukammal Tariqa-e-Fatiha");
+      if (!alreadyClaimedXpToday) {
+        awardXp(35, "Completed Mukammal Tariqa-e-Fatiha");
+        try {
+          if (typeof window !== "undefined") localStorage.setItem(xpKey, "1");
+        } catch {
+          // ignore
+        }
+      }
       triggerNoorBurst("Mukammal Tariqa-e-Fatiha", "All Marhumeen of the Ummah");
     }
   };
@@ -2487,9 +2571,77 @@ function BarsiSanctuaryInner() {
                         {activeKhatmStats.pct}%)
                       </span>
                     </div>
-                    <span className="text-xs" style={{ color: "var(--text-muted)" }}>
-                      {ui.claimCompletePara}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyKhatmInviteLink}
+                        className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: "var(--bg-surface)",
+                          borderColor:
+                            copiedKey === "khatm-invite"
+                              ? "#10B981"
+                              : "var(--border-hairline)",
+                          color:
+                            copiedKey === "khatm-invite"
+                              ? "#10B981"
+                              : "var(--text-primary)",
+                        }}
+                      >
+                        {copiedKey === "khatm-invite" ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Share2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {copiedKey === "khatm-invite"
+                            ? tp(lang, "Copied")
+                            : "Copy Family Khatm Invite Link"}
+                        </span>
+                      </button>
+
+                      {activeKhatmStats.completedCount > 0 && (
+                        <button
+                          type="button"
+                          disabled={resettingCycle}
+                          onClick={handleResetKhatmCycle}
+                          className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                          style={{
+                            backgroundColor: confirmResetCycle
+                              ? "rgba(239, 68, 68, 0.14)"
+                              : "var(--bg-surface)",
+                            borderColor: confirmResetCycle
+                              ? "#EF4444"
+                              : "var(--border-hairline)",
+                            color: confirmResetCycle
+                              ? "#EF4444"
+                              : "var(--text-secondary)",
+                          }}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>
+                            {resettingCycle
+                              ? tp(lang, "Loading…")
+                              : confirmResetCycle
+                              ? "Confirm Reset All Paras?"
+                              : "Start New 30-Para Khatm Cycle"}
+                          </span>
+                        </button>
+                      )}
+                      {confirmResetCycle && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetCycle(false)}
+                          className="px-2.5 py-1.5 rounded-xl border text-xs font-medium cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            color: "var(--text-muted)",
+                          }}
+                        >
+                          {tp(lang, "Cancel")}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <div
@@ -2536,13 +2688,24 @@ function BarsiSanctuaryInner() {
                           {activeBarsi.personName}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab("fatiha")}
-                        className="btn-peach px-4 py-2 rounded-xl text-xs shrink-0 cursor-pointer"
-                      >
-                        {tl(lang, "barsiTabMethod", ui.tabMethod)}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={resettingCycle}
+                          onClick={handleResetKhatmCycle}
+                          className="px-3.5 py-2 rounded-xl border border-white/30 bg-white/10 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-white/20"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Start New 30-Para Khatm Cycle</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("fatiha")}
+                          className="btn-peach px-4 py-2 rounded-xl text-xs shrink-0 cursor-pointer"
+                        >
+                          {tl(lang, "barsiTabMethod", ui.tabMethod)}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

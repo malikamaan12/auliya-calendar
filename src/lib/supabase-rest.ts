@@ -2,12 +2,12 @@
 
 import {
   BackendError,
-  createInitialBackendSnapshot,
+  getDefaultSeedCollections,
   sha256Hex,
 } from "./backend-core";
+import { sanitizeAssetUrl } from "./assets";
 import {
   BackendAuditLog,
-  BackendDatabaseSnapshot,
   BarsiIsalGiftLog,
   BarsiRecord,
   GamificationConfig,
@@ -37,10 +37,19 @@ interface SupabaseAuthSession {
 const RUNTIME_CFG_KEY = "auliya_supabase_runtime_cfg_v1";
 const SUPABASE_SESS_KEY = "auliya_supabase_session_v1";
 
+function isValidSupabaseUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" || (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1"));
+  } catch {
+    return false;
+  }
+}
+
 export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
   const envUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const envKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
-  if (envUrl && envKey) {
+  if (envUrl && envKey && isValidSupabaseUrl(envUrl)) {
     return { url: envUrl.replace(/\/$/, ""), anonKey: envKey };
   }
   if (typeof window === "undefined") return null;
@@ -48,7 +57,7 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
     const raw = localStorage.getItem(RUNTIME_CFG_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SupabaseRuntimeConfig>;
-    if (parsed.url && parsed.anonKey) {
+    if (parsed.url && parsed.anonKey && isValidSupabaseUrl(parsed.url.trim())) {
       return {
         url: parsed.url.trim().replace(/\/$/, ""),
         anonKey: parsed.anonKey.trim(),
@@ -66,7 +75,7 @@ export function setSupabaseRuntimeConfig(cfg: SupabaseRuntimeConfig | null): voi
     if (!cfg || !cfg.url.trim() || !cfg.anonKey.trim()) {
       localStorage.removeItem(RUNTIME_CFG_KEY);
       localStorage.removeItem(SUPABASE_SESS_KEY);
-    } else {
+    } else if (isValidSupabaseUrl(cfg.url.trim())) {
       localStorage.setItem(
         RUNTIME_CFG_KEY,
         JSON.stringify({ url: cfg.url.trim().replace(/\/$/, ""), anonKey: cfg.anonKey.trim() })
@@ -192,6 +201,32 @@ interface SbProfileRow {
   last_login_at: string;
 }
 
+interface SbAuditRow {
+  id: string;
+  timestamp: string;
+  actor_id: string;
+  actor_name: string;
+  actor_role: UserRole | "system";
+  action: string;
+  target: string;
+  prev_hash: string;
+  hash: string;
+}
+
+function mapAuditRow(r: SbAuditRow): BackendAuditLog {
+  return {
+    id: r.id,
+    timestamp: r.timestamp,
+    actorId: r.actor_id,
+    actorName: r.actor_name,
+    actorRole: r.actor_role,
+    action: r.action,
+    target: r.target,
+    prevHash: r.prev_hash,
+    hash: r.hash,
+  };
+}
+
 function mapProfileRow(r: SbProfileRow): PublicUserAccount {
   return {
     id: r.id,
@@ -273,9 +308,9 @@ async function appendSupabaseAudit(
   action: string,
   target: string
 ): Promise<void> {
-  if (!actor) return;
+  if (!actor || !["super_admin", "editor", "creator"].includes(actor.role)) return;
   try {
-    const existing = await sbFetch<BackendAuditLog[]>(
+    const existing = await sbFetch<SbAuditRow[]>(
       "/rest/v1/audit_logs?select=*&order=timestamp.desc&limit=1"
     );
     const prevHash = existing[0]?.hash || "0".repeat(64);
@@ -306,7 +341,8 @@ export const supabaseBackend = {
     const cfg = getSupabaseConfig();
     if (!cfg) throw new BackendError("Supabase not configured", 400);
 
-    const seed: BackendDatabaseSnapshot = await createInitialBackendSnapshot();
+    // Synchronous default collections — ZERO PBKDF2 work!
+    const seed = getDefaultSeedCollections();
     const sess = await ensureFreshAccessToken(cfg);
 
     let currentUser: PublicUserAccount | null = null;
@@ -333,7 +369,7 @@ export const supabaseBackend = {
       sbFetch<SbBarsiRow[]>("/rest/v1/barsi_records?select=*&order=updated_at.desc").catch(() => []),
       sbFetch<{ key: string; value_jsonb: unknown }[]>("/rest/v1/platform_config?select=*").catch(() => []),
       currentUser && ["super_admin", "editor", "creator"].includes(currentUser.role)
-        ? sbFetch<BackendAuditLog[]>(
+        ? sbFetch<SbAuditRow[]>(
             "/rest/v1/audit_logs?select=*&order=timestamp.desc&limit=60"
           ).catch(() => [])
         : Promise.resolve([]),
@@ -352,6 +388,7 @@ export const supabaseBackend = {
           ...r.data_jsonb,
           id: r.id,
           slug: r.slug,
+          shrineImage: sanitizeAssetUrl(r.data_jsonb?.shrineImage),
           status: r.status,
           reviewNotes: r.review_notes ?? r.data_jsonb.reviewNotes,
           createdByUserId: r.created_by_user_id,
@@ -422,7 +459,7 @@ export const supabaseBackend = {
       zakatConfig,
       gamificationConfig,
       platformSettings,
-      auditLogs: auditRows,
+      auditLogs: auditRows.map(mapAuditRow),
       backendMode: "supabase",
     };
   },
@@ -449,7 +486,7 @@ export const supabaseBackend = {
         data: {
           name: payload.name.trim(),
           city: payload.city?.trim() || "Global",
-          requested_role: payload.requestedRole === "creator" ? "creator" : "member",
+          requested_role: "member",
         },
       }),
     });
@@ -534,9 +571,6 @@ export const supabaseBackend = {
     if (patch.name && patch.name.trim().length >= 2) body.name = patch.name.trim();
     if (patch.title !== undefined) body.title = patch.title.trim().slice(0, 60);
     if (patch.city !== undefined) body.city = patch.city.trim().slice(0, 50);
-    if (typeof patch.xpDelta === "number" && Number.isFinite(patch.xpDelta)) {
-      body.xp = Math.max(0, actor.xp + Math.round(patch.xpDelta));
-    }
     if (patch.progress) {
       body.progress_jsonb = { ...(actor.progress || {}), ...patch.progress, updatedAt: new Date().toISOString() };
     }
@@ -578,10 +612,11 @@ export const supabaseBackend = {
     const actor = state.currentUser;
     if (!actor) throw new BackendError("Sign in to submit or edit Auliya profiles.", 401);
 
-    const slug = (input.id || input.slug || input.name)
+    const rawSlug = (input.id || input.slug || input.name)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
+    const slug = rawSlug || `auliya-${Date.now().toString(36)}`;
     const existing = state.auliyaRecords.find((a) => a.id === slug);
     let nextStatus = input.status || existing?.status || "Draft";
     if (nextStatus === "Published" && actor.role === "creator") {
@@ -593,6 +628,7 @@ export const supabaseBackend = {
       ...(input as ManagedAuliyaRecord),
       id: slug,
       slug,
+      shrineImage: sanitizeAssetUrl(input.shrineImage ?? existing?.shrineImage),
       status: nextStatus,
       createdByUserId: existing?.createdByUserId || actor.id,
       createdByName: existing?.createdByName || actor.name,
@@ -636,8 +672,9 @@ export const supabaseBackend = {
 
     const id =
       input.id ||
-      `urs_${input.title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32)}_${Date.now().toString(36).slice(-4)}`;
-    let nextStatus = input.status || "Scholarly Verification";
+      `urs_${input.title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 32) || "event"}_${Date.now().toString(36).slice(-4)}`;
+    const existing = state.ursEvents.find((u) => u.id === id);
+    let nextStatus = input.status || existing?.status || "Scholarly Verification";
     if (nextStatus === "Published" && actor.role === "creator") {
       nextStatus = "Scholarly Verification";
     }
@@ -650,20 +687,20 @@ export const supabaseBackend = {
         id,
         month: Number(input.month),
         day: Number(input.day),
-        duration_days: input.durationDays ?? 1,
+        duration_days: input.durationDays ?? existing?.durationDays ?? 1,
         title: input.title.trim(),
-        urdu_title: input.urduTitle || input.title.trim(),
-        subtitle: input.subtitle || "",
-        city: input.city || "Global",
-        country: input.country || "Ummah",
-        silsila: input.silsila || null,
-        auliya_id: input.auliyaId || null,
-        type: input.type || "urs",
-        recommended_wird: input.recommendedWird || "Surah Al-Fatihah & Durood-e-Pak",
-        featured: Boolean(input.featured),
+        urdu_title: input.urduTitle || existing?.urduTitle || input.title.trim(),
+        subtitle: input.subtitle ?? existing?.subtitle ?? "",
+        city: input.city || existing?.city || "Global",
+        country: input.country || existing?.country || "Ummah",
+        silsila: input.silsila ?? existing?.silsila ?? null,
+        auliya_id: input.auliyaId ?? existing?.auliyaId ?? null,
+        type: input.type || existing?.type || "urs",
+        recommended_wird: input.recommendedWird || existing?.recommendedWird || "Surah Al-Fatihah & Durood-e-Pak",
+        featured: Boolean(input.featured ?? existing?.featured),
         status: nextStatus,
-        created_by_user_id: actor.id,
-        created_by_name: actor.name,
+        created_by_user_id: existing?.createdByUserId || actor.id,
+        created_by_name: existing?.createdByName || actor.name,
         updated_at: nowIso,
       }),
     });
@@ -729,24 +766,25 @@ export const supabaseBackend = {
     const actor = state.currentUser;
     if (!actor) throw new BackendError("Sign in to save Barsi memorials to the cloud.", 401);
     const id = input.id || `barsi_${Date.now().toString(36)}`;
+    const existing = state.barsiRecords.find((b) => b.id === id);
     const nowIso = new Date().toISOString();
     await sbFetch("/rest/v1/barsi_records", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
       body: JSON.stringify({
         id,
-        owner_user_id: actor.id,
-        owner_name: actor.name,
+        owner_user_id: existing?.ownerUserId || actor.id,
+        owner_name: existing?.ownerName || actor.name,
         person_name: input.personName.trim(),
-        urdu_name: input.urduName || input.personName.trim(),
-        relation: input.relation || "Beloved Marhum / Marhuma",
+        urdu_name: input.urduName || existing?.urduName || input.personName.trim(),
+        relation: input.relation || existing?.relation || "Beloved Marhum / Marhuma",
         hijri_month: Number(input.hijriMonth),
         hijri_day: Number(input.hijriDay),
-        resting_place_city: input.restingPlaceCity || "",
-        qabrastan_name: input.qabrastanName || "",
-        memory_note: input.memoryNote || "",
-        favorite_wird: input.favoriteWird || "Surah Yasin & Durood-e-Pak",
-        visibility: input.visibility === "community" ? "community" : "private",
+        resting_place_city: input.restingPlaceCity ?? existing?.restingPlaceCity ?? "",
+        qabrastan_name: input.qabrastanName ?? existing?.qabrastanName ?? "",
+        memory_note: input.memoryNote ?? existing?.memoryNote ?? "",
+        favorite_wird: input.favoriteWird ?? existing?.favoriteWird ?? "Surah Yasin & Durood-e-Pak",
+        visibility: input.visibility === "community" ? "community" : existing?.visibility || "private",
         updated_at: nowIso,
       }),
     });
@@ -759,31 +797,13 @@ export const supabaseBackend = {
     giftType: BarsiIsalGiftLog["giftType"];
     count?: number;
   }): Promise<PublicBackendView> {
-    const state = await this.fetchState();
-    const rec = state.barsiRecords.find((b) => b.id === payload.barsiId);
-    if (!rec) throw new BackendError("Barsi record not found.", 404);
-    const count = Math.max(1, Number(payload.count ?? 1));
-    const log: BarsiIsalGiftLog = {
-      id: `gift_${Date.now().toString(36)}`,
-      donorName: payload.donorName?.trim() || state.currentUser?.name || "Believer",
-      giftType: payload.giftType,
-      count,
-      createdAt: new Date().toISOString(),
-    };
-    await sbFetch(`/rest/v1/barsi_records?id=eq.${encodeURIComponent(rec.id)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
+    await sbFetch("/rest/v1/rpc/log_barsi_gift_atomic", {
+      method: "POST",
       body: JSON.stringify({
-        total_durood_count:
-          payload.giftType === "Durood-e-Pak (100x)" ? rec.totalDuroodCount + count : rec.totalDuroodCount,
-        total_yasin_count:
-          payload.giftType === "Surah Yasin" ? rec.totalYasinCount + count : rec.totalYasinCount,
-        total_fatiha_count:
-          payload.giftType !== "Durood-e-Pak (100x)" && payload.giftType !== "Surah Yasin"
-            ? rec.totalFatihaCount + count
-            : rec.totalFatihaCount,
-        gift_logs: [log, ...rec.giftLogs].slice(0, 40),
-        updated_at: log.createdAt,
+        p_barsi_id: payload.barsiId,
+        p_donor_name: payload.donorName?.trim() || null,
+        p_gift_type: payload.giftType,
+        p_count: Math.max(1, Number(payload.count ?? 1)),
       }),
     });
     return this.fetchState();
@@ -793,18 +813,16 @@ export const supabaseBackend = {
     barsiId: string;
     paraNumber: number;
     readerName?: string;
+    action?: "claim" | "unclaim" | "reset-cycle";
   }): Promise<PublicBackendView> {
-    const state = await this.fetchState();
-    const rec = state.barsiRecords.find((b) => b.id === payload.barsiId);
-    if (!rec) throw new BackendError("Barsi record not found.", 404);
-    const p = String(Math.max(1, Math.min(30, Math.round(payload.paraNumber))));
-    const nextParas = { ...rec.khatmParas };
-    if (nextParas[p]) delete nextParas[p];
-    else nextParas[p] = payload.readerName?.trim() || state.currentUser?.name || "Completed";
-    await sbFetch(`/rest/v1/barsi_records?id=eq.${encodeURIComponent(rec.id)}`, {
-      method: "PATCH",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ khatm_paras: nextParas, updated_at: new Date().toISOString() }),
+    await sbFetch("/rest/v1/rpc/update_barsi_para", {
+      method: "POST",
+      body: JSON.stringify({
+        p_barsi_id: payload.barsiId,
+        p_para: Math.max(0, Math.min(30, Math.round(payload.paraNumber))),
+        p_reader_name: payload.readerName?.trim() || null,
+        p_action: payload.action || "claim",
+      }),
     });
     return this.fetchState();
   },
@@ -825,6 +843,9 @@ export const supabaseBackend = {
 };
 
 export async function testSupabaseConnection(url: string, anonKey: string): Promise<{ ok: boolean; message: string }> {
+  if (!isValidSupabaseUrl(url.trim())) {
+    return { ok: false, message: "Supabase URL must be a valid https:// endpoint." };
+  }
   try {
     const cleanUrl = url.trim().replace(/\/$/, "");
     const res = await fetch(`${cleanUrl}/rest/v1/platform_config?select=key&limit=1`, {

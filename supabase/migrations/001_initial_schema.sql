@@ -1,7 +1,7 @@
 -- Auliya Calendar & Sunni Companion — PostgreSQL / Supabase Migration 001
 -- Run this in your Supabase SQL Editor (https://supabase.com/dashboard) to provision
 -- multi-device auth profiles, RBAC permissions, Auliya/Urs CMS, Barsi Khatm boards,
--- platform config, and SHA-256 chained audit logs with Row-Level Security (RLS).
+-- platform config, and SHA-256 chained audit logs with hardened Row-Level Security (RLS).
 
 create extension if not exists "pgcrypto";
 
@@ -23,7 +23,7 @@ create table if not exists public.profiles (
   last_login_at timestamptz not null default now()
 );
 
--- Helper: look up current authenticated user's RBAC role
+-- Helper: look up current authenticated active user's RBAC role
 create or replace function public.current_user_role()
 returns text
 language sql
@@ -34,28 +34,23 @@ as $$
   select role from public.profiles where id = auth.uid() and status = 'active' limit 1;
 $$;
 
--- Trigger: auto-create profile when a user signs up via Supabase Auth
+-- Trigger: auto-create profile when a user signs up via Supabase Auth.
+-- SECURITY: Always assign 'member' on public self-registration. Elevated roles
+-- ('creator', 'editor', 'super_admin') must be granted explicitly by a super_admin.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
-declare
-  requested_role text;
 begin
-  requested_role := coalesce(new.raw_user_meta_data->>'requested_role', 'member');
-  if requested_role not in ('member', 'creator') then
-    requested_role := 'member';
-  end if;
-
   insert into public.profiles (id, name, email, role, title, city)
   values (
     new.id,
     coalesce(nullif(trim(new.raw_user_meta_data->>'name'), ''), split_part(new.email, '@', 1)),
     lower(new.email),
-    requested_role,
-    case when requested_role = 'creator' then 'Community Archive Creator' else 'Sanctuary Member' end,
+    'member',
+    'Sanctuary Member',
     coalesce(nullif(trim(new.raw_user_meta_data->>'city'), ''), 'Global')
   )
   on conflict (id) do nothing;
@@ -151,7 +146,146 @@ create table if not exists public.audit_logs (
 );
 
 -- ============================================================
--- ROW-LEVEL SECURITY (RLS) POLICIES
+-- ATOMIC COMMUNITY BARSI RPC FUNCTIONS (CONCURRENCY-SAFE)
+-- ============================================================
+
+-- Atomically claim, unclaim (owner/self/moderator only), or reset a 30-Para Khatm cycle
+create or replace function public.update_barsi_para(
+  p_barsi_id text,
+  p_para integer,
+  p_reader_name text default null,
+  p_action text default 'claim'
+)
+returns public.barsi_records
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rec public.barsi_records;
+  v_uid text := coalesce(auth.uid()::text, '');
+  v_role text := coalesce(public.current_user_role(), '');
+  v_is_privileged boolean;
+  v_key text;
+  v_existing_reader text;
+  v_clean_reader text;
+begin
+  select * into v_rec from public.barsi_records where id = p_barsi_id for update;
+  if not found then
+    raise exception 'Barsi record not found';
+  end if;
+
+  v_is_privileged := (v_uid <> '' and v_rec.owner_user_id = v_uid) or v_role in ('super_admin', 'editor');
+
+  if v_rec.visibility <> 'community' and not v_is_privileged then
+    raise exception 'Not authorized to access this private Barsi memorial';
+  end if;
+
+  if p_action = 'reset-cycle' then
+    if not v_is_privileged then
+      raise exception 'Only the memorial owner or moderator can start a new Khatm cycle';
+    end if;
+    update public.barsi_records
+       set khatm_paras = '{}'::jsonb,
+           updated_at = now()
+     where id = p_barsi_id
+     returning * into v_rec;
+    return v_rec;
+  end if;
+
+  if p_para is null or p_para < 1 or p_para > 30 then
+    raise exception 'Para number must be between 1 and 30';
+  end if;
+
+  v_key := p_para::text;
+  v_existing_reader := v_rec.khatm_paras ->> v_key;
+  v_clean_reader := left(coalesce(nullif(trim(p_reader_name), ''), 'Believer'), 80);
+
+  if p_action = 'unclaim' then
+    if v_existing_reader is null then
+      return v_rec;
+    end if;
+    if not v_is_privileged and lower(v_existing_reader) <> lower(v_clean_reader) then
+      raise exception 'Only the memorial owner or the reader who claimed this Para may release it';
+    end if;
+    update public.barsi_records
+       set khatm_paras = khatm_paras - v_key,
+           updated_at = now()
+     where id = p_barsi_id
+     returning * into v_rec;
+    return v_rec;
+  end if;
+
+  -- Default 'claim': never overwrite an existing claim from another family member
+  if v_existing_reader is not null then
+    return v_rec;
+  end if;
+
+  update public.barsi_records
+     set khatm_paras = jsonb_set(coalesce(khatm_paras, '{}'::jsonb), array[v_key], to_jsonb(v_clean_reader), true),
+         updated_at = now()
+   where id = p_barsi_id
+   returning * into v_rec;
+  return v_rec;
+end;
+$$;
+
+-- Atomically log an Isal-e-Sawab gift without exposing direct UPDATE on community rows
+create or replace function public.log_barsi_gift_atomic(
+  p_barsi_id text,
+  p_donor_name text,
+  p_gift_type text,
+  p_count integer default 1
+)
+returns public.barsi_records
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_rec public.barsi_records;
+  v_uid text := coalesce(auth.uid()::text, '');
+  v_role text := coalesce(public.current_user_role(), '');
+  v_count integer := greatest(1, least(coalesce(p_count, 1), 10000));
+  v_donor text := left(coalesce(nullif(trim(p_donor_name), ''), 'Believer'), 80);
+  v_log jsonb;
+begin
+  select * into v_rec from public.barsi_records where id = p_barsi_id for update;
+  if not found then
+    raise exception 'Barsi record not found';
+  end if;
+
+  if v_rec.visibility <> 'community'
+     and not ((v_uid <> '' and v_rec.owner_user_id = v_uid) or v_role in ('super_admin', 'editor')) then
+    raise exception 'Not authorized to gift on this private Barsi memorial';
+  end if;
+
+  v_log := jsonb_build_object(
+    'id', 'gift_' || encode(gen_random_bytes(8), 'hex'),
+    'donorName', v_donor,
+    'giftType', left(coalesce(p_gift_type, 'Surah Al-Fatihah'), 64),
+    'count', v_count,
+    'createdAt', to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+  );
+
+  update public.barsi_records
+     set total_durood_count = total_durood_count + case when p_gift_type = 'Durood-e-Pak (100x)' then v_count else 0 end,
+         total_yasin_count  = total_yasin_count  + case when p_gift_type = 'Surah Yasin' then v_count else 0 end,
+         total_fatiha_count = total_fatiha_count + case when p_gift_type not in ('Durood-e-Pak (100x)', 'Surah Yasin') then v_count else 0 end,
+         gift_logs = (select coalesce(jsonb_agg(elem), '[]'::jsonb)
+                        from (select elem from jsonb_array_elements(jsonb_build_array(v_log) || coalesce(v_rec.gift_logs, '[]'::jsonb)) elem limit 40) sub),
+         updated_at = now()
+   where id = p_barsi_id
+   returning * into v_rec;
+  return v_rec;
+end;
+$$;
+
+grant execute on function public.update_barsi_para(text, integer, text, text) to anon, authenticated;
+grant execute on function public.log_barsi_gift_atomic(text, text, text, integer) to anon, authenticated;
+
+-- ============================================================
+-- ROW-LEVEL SECURITY (RLS) POLICIES (HARDENED)
 -- ============================================================
 alter table public.profiles enable row level security;
 alter table public.auliya_records enable row level security;
@@ -160,7 +294,7 @@ alter table public.barsi_records enable row level security;
 alter table public.platform_config enable row level security;
 alter table public.audit_logs enable row level security;
 
--- Profiles: users read/update own profile; super_admin & editor can view directory; super_admin updates roles
+-- Profiles: users read/update own active profile (role, status, xp locked); staff reads directory; super_admin manages roles
 create policy "profiles_select_self_or_staff" on public.profiles
   for select using (
     auth.uid() = id
@@ -168,17 +302,22 @@ create policy "profiles_select_self_or_staff" on public.profiles
   );
 
 create policy "profiles_update_self_safe" on public.profiles
-  for update using (auth.uid() = id)
+  for update using (
+    auth.uid() = id
+    and status = 'active'
+  )
   with check (
     auth.uid() = id
+    and status = 'active'
     and role = (select p.role from public.profiles p where p.id = auth.uid())
     and status = (select p.status from public.profiles p where p.id = auth.uid())
+    and xp = (select p.xp from public.profiles p where p.id = auth.uid())
   );
 
 create policy "profiles_super_admin_manage" on public.profiles
   for update using (public.current_user_role() = 'super_admin');
 
--- Auliya: public reads Published; creators/editors/admins read all; creators insert/edit own; editors/admins publish
+-- Auliya: public reads Published; staff reads all; creators can ONLY submit Draft / Scholarly Verification for themselves; ONLY editor/super_admin can Publish
 create policy "auliya_select_published_or_staff" on public.auliya_records
   for select using (
     status = 'Published'
@@ -187,19 +326,32 @@ create policy "auliya_select_published_or_staff" on public.auliya_records
 
 create policy "auliya_insert_contributors" on public.auliya_records
   for insert with check (
-    public.current_user_role() in ('super_admin', 'editor', 'creator')
+    public.current_user_role() in ('super_admin', 'editor')
+    or (
+      public.current_user_role() = 'creator'
+      and created_by_user_id = auth.uid()::text
+      and status in ('Draft', 'Scholarly Verification')
+    )
   );
 
 create policy "auliya_update_rbac" on public.auliya_records
   for update using (
     public.current_user_role() in ('super_admin', 'editor')
     or (public.current_user_role() = 'creator' and created_by_user_id = auth.uid()::text)
+  )
+  with check (
+    public.current_user_role() in ('super_admin', 'editor')
+    or (
+      public.current_user_role() = 'creator'
+      and created_by_user_id = auth.uid()::text
+      and status in ('Draft', 'Scholarly Verification')
+    )
   );
 
 create policy "auliya_delete_admin" on public.auliya_records
   for delete using (public.current_user_role() = 'super_admin');
 
--- Urs Events: same editorial gate
+-- Urs Events: same strict editorial gate
 create policy "urs_select_published_or_staff" on public.urs_events
   for select using (
     status = 'Published'
@@ -208,33 +360,53 @@ create policy "urs_select_published_or_staff" on public.urs_events
 
 create policy "urs_insert_contributors" on public.urs_events
   for insert with check (
-    public.current_user_role() in ('super_admin', 'editor', 'creator')
+    public.current_user_role() in ('super_admin', 'editor')
+    or (
+      public.current_user_role() = 'creator'
+      and created_by_user_id = auth.uid()::text
+      and status in ('Draft', 'Scholarly Verification')
+    )
   );
 
 create policy "urs_update_rbac" on public.urs_events
   for update using (
     public.current_user_role() in ('super_admin', 'editor')
     or (public.current_user_role() = 'creator' and created_by_user_id = auth.uid()::text)
+  )
+  with check (
+    public.current_user_role() in ('super_admin', 'editor')
+    or (
+      public.current_user_role() = 'creator'
+      and created_by_user_id = auth.uid()::text
+      and status in ('Draft', 'Scholarly Verification')
+    )
   );
 
 create policy "urs_delete_admin" on public.urs_events
   for delete using (public.current_user_role() = 'super_admin');
 
--- Barsi Records: public reads community; owners read/update/delete own; editors/admins moderate community
+-- Barsi Records: public reads community; owners/moderators ONLY may directly UPDATE/DELETE.
+-- Community Fatiha gifts and 30-Para claims MUST go through SECURITY DEFINER RPCs above.
 create policy "barsi_select_community_or_owner" on public.barsi_records
   for select using (
     visibility = 'community'
     or owner_user_id = auth.uid()::text
-    or public.current_user_role() = 'super_admin'
+    or public.current_user_role() in ('super_admin', 'editor')
   );
 
 create policy "barsi_insert_authenticated" on public.barsi_records
-  for insert with check (auth.uid() is not null);
+  for insert with check (
+    auth.uid() is not null
+    and owner_user_id = auth.uid()::text
+  );
 
-create policy "barsi_update_owner_or_community_gift" on public.barsi_records
+create policy "barsi_update_owner_or_moderator" on public.barsi_records
   for update using (
-    visibility = 'community'
-    or owner_user_id = auth.uid()::text
+    owner_user_id = auth.uid()::text
+    or public.current_user_role() in ('super_admin', 'editor')
+  )
+  with check (
+    owner_user_id = auth.uid()::text
     or public.current_user_role() in ('super_admin', 'editor')
   );
 
@@ -249,11 +421,17 @@ create policy "config_select_all" on public.platform_config
   for select using (true);
 
 create policy "config_write_staff" on public.platform_config
-  for all using (public.current_user_role() in ('super_admin', 'editor'));
+  for all using (public.current_user_role() in ('super_admin', 'editor'))
+  with check (public.current_user_role() in ('super_admin', 'editor'));
 
--- Audit Logs: readable by contributors/editors/admins, appendable by authenticated users
+-- Audit Logs: readable & appendable ONLY by verified staff with authentic actor_id & actor_role
 create policy "audit_select_staff" on public.audit_logs
   for select using (public.current_user_role() in ('super_admin', 'editor', 'creator'));
 
-create policy "audit_insert_authenticated" on public.audit_logs
-  for insert with check (auth.uid() is not null);
+create policy "audit_insert_staff_verified" on public.audit_logs
+  for insert with check (
+    auth.uid() is not null
+    and public.current_user_role() in ('super_admin', 'editor', 'creator')
+    and actor_id = auth.uid()::text
+    and actor_role = public.current_user_role()
+  );

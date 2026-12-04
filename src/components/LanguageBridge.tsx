@@ -17,13 +17,24 @@ const trackedTextNodes = new Set<WeakRef<Text>>();
 const trackedAttrElements = new Set<WeakRef<Element>>();
 
 const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "CODE", "PRE", "SVG"]);
+const SKIP_SELECTOR =
+  "svg, code, pre, script, style, textarea, [data-no-translate], [data-live-clock], .font-arabic, .font-urdu, .font-hindi, .font-bengali, [contenteditable='true']";
 const TRANSLATED_ATTRS = ["placeholder", "title"] as const;
 
 function shouldSkipElement(el: Element | null): boolean {
   if (!el) return true;
-  if (SKIP_TAGS.has(el.tagName)) return true;
-  if (el.closest("[data-no-translate], .font-arabic, [contenteditable='true']")) return true;
+  if (SKIP_TAGS.has(el.tagName.toUpperCase())) return true;
+  if (el.closest(SKIP_SELECTOR)) return true;
   return false;
+}
+
+function pruneDeadRefs(): void {
+  for (const ref of trackedTextNodes) {
+    if (!ref.deref()) trackedTextNodes.delete(ref);
+  }
+  for (const ref of trackedAttrElements) {
+    if (!ref.deref()) trackedAttrElements.delete(ref);
+  }
 }
 
 function applyToTextNode(node: Text, lang: LangCode): void {
@@ -89,6 +100,10 @@ function applyToAttributes(el: Element, lang: LangCode): void {
         trackedAttrElements.add(new WeakRef(el));
       }
       map[attr] = { base, applied: next };
+    } else if (existing && val !== base) {
+      // Revert attribute when switching from a translated language to one without a phrase entry
+      el.setAttribute(attr, base);
+      existing.applied = base;
     }
   }
 }
@@ -100,7 +115,7 @@ function walkSubtree(root: Node, lang: LangCode): void {
   }
   if (root.nodeType !== Node.ELEMENT_NODE) return;
   const rootEl = root as Element;
-  if (SKIP_TAGS.has(rootEl.tagName)) return;
+  if (shouldSkipElement(rootEl)) return;
 
   applyToAttributes(rootEl, lang);
 
@@ -152,8 +167,9 @@ function revertAllToEnglish(): void {
 }
 
 /**
- * Reversible, React-Fiber-safe phrase localization bridge.
- * Never alters DOM node hierarchy (only updates existing Text.nodeValue & attributes).
+ * Reversible, React-Fiber-safe incremental phrase localization bridge.
+ * Only walks newly added subtrees / changed text nodes, skips live clocks & sacred scripts,
+ * and flushes observer records before resuming to prevent mutation feedback loops.
  */
 export function LanguageBridge() {
   const { lang, hydrated } = useApp();
@@ -164,41 +180,58 @@ export function LanguageBridge() {
 
     let rafId = 0;
     let isApplying = false;
+    const pendingRoots = new Set<Node>();
+    let observer: MutationObserver | null = null;
 
-    const runPass = () => {
+    const flushPending = () => {
+      rafId = 0;
       if (isApplying) return;
       isApplying = true;
       try {
         if (lang === "en") {
           revertAllToEnglish();
         } else {
-          walkSubtree(document.body, lang);
+          for (const node of pendingRoots) {
+            if (node.isConnected) {
+              walkSubtree(node, lang);
+            }
+          }
+          pendingRoots.clear();
+          pruneDeadRefs();
         }
       } finally {
+        // Discard mutations caused by our own text/attribute updates before unlocking
+        observer?.takeRecords();
         isApplying = false;
       }
     };
 
-    runPass();
+    // Initial full-body pass on route or language change
+    pendingRoots.add(document.body);
+    flushPending();
 
     if (lang === "en") return;
 
-    const observer = new MutationObserver((mutations) => {
+    observer = new MutationObserver((mutations) => {
       if (isApplying) return;
-      let relevant = false;
       for (const m of mutations) {
-        if (m.type === "childList" && m.addedNodes.length > 0) {
-          relevant = true;
-          break;
-        }
-        if (m.type === "characterData") {
-          relevant = true;
-          break;
+        if (m.type === "childList") {
+          m.addedNodes.forEach((n) => {
+            if (n.nodeType === Node.ELEMENT_NODE && shouldSkipElement(n as Element)) return;
+            if (n.nodeType === Node.TEXT_NODE && shouldSkipElement(n.parentElement)) return;
+            pendingRoots.add(n);
+          });
+        } else if (m.type === "characterData") {
+          const target = m.target;
+          if (target.nodeType === Node.TEXT_NODE && !shouldSkipElement(target.parentElement)) {
+            pendingRoots.add(target);
+          }
         }
       }
-      if (!relevant) return;
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(runPass);
+      if (pendingRoots.size === 0) return;
+      if (!rafId) {
+        rafId = requestAnimationFrame(flushPending);
+      }
     });
 
     observer.observe(document.body, {
@@ -209,7 +242,8 @@ export function LanguageBridge() {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      observer.disconnect();
+      pendingRoots.clear();
+      observer?.disconnect();
     };
   }, [lang, pathname, hydrated]);
 

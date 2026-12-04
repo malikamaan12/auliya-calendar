@@ -1,0 +1,8 @@
+{
+  "algorithm": "SHA-256",
+  "generatedAt": "2026-12-04T00:00:00.000Z",
+  "files": {
+    "/data/quran-complete.json": "ff8a4e87912a10aa5aef9e50fc5032d983f86000a2af2a3dcac43683425db68f",
+    "/data/hadith-catalog.json": "67f43ef1d8a8a9ca61bc2cf3187759bb59fd5b674de9f2baf7e3401e2cd5aa3e"
+  }
+}

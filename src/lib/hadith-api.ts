@@ -174,7 +174,7 @@ export const HADITH_BOOKS: HadithBookMeta[] = [
     engEdition: "eng-nawawi",
     araEdition: "ara-nawawi",
     sunniIntro:
-      "42 foundational Jawami' al-Kalim (comprehensive Prophetic maxims) upon each of which a quarter or third of sacred Sacred Law and Ihsan revolves.",
+      "42 foundational Jawami' al-Kalim (comprehensive Prophetic maxims) upon each of which a quarter or third of Sacred Law and Ihsan revolves.",
   },
   {
     id: "qudsi",
@@ -271,8 +271,21 @@ const CDN_BASES = [
 ];
 
 let catalogCache: HadithCatalogMap | null = null;
+const MAX_SECTION_CACHE = 24;
+const MAX_FULLBOOK_CACHE = 2;
 const sectionCache = new Map<string, UnifiedHadithRecord[]>();
 const fullBookEngCache = new Map<string, RawApiEditionResponse>();
+const fullBookAraCache = new Map<string, RawApiEditionResponse>();
+
+function setBoundedCache<K, V>(map: Map<K, V>, key: K, val: V, maxSize: number) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+    else break;
+  }
+}
 
 export async function loadHadithCatalog(): Promise<HadithCatalogMap> {
   if (catalogCache) return catalogCache;
@@ -286,13 +299,22 @@ export async function loadHadithCatalog(): Promise<HadithCatalogMap> {
 async function fetchJsonWithFallback<T>(relativePath: string): Promise<T> {
   let lastErr: unknown = null;
   for (const base of CDN_BASES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      const res = await fetch(`${base}/${relativePath}`);
+      const res = await fetch(`${base}/${relativePath}`, { signal: controller.signal });
       if (res.ok) {
         return (await res.json()) as T;
       }
+      if (res.status === 404) {
+        lastErr = new Error(`HTTP 404 for ${relativePath}`);
+        break; // Resource does not exist on primary CDN; don't hammer fallback
+      }
+      lastErr = new Error(`HTTP ${res.status} for ${relativePath}`);
     } catch (e) {
       lastErr = e;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw lastErr || new Error(`Failed fetching ${relativePath}`);
@@ -304,13 +326,18 @@ function summarizeGrade(
 ): string {
   if (bookId === "bukhari" || bookId === "muslim") return "Sahih (Agreed Canon)";
   if (bookId === "qudsi") return "Hadith Qudsi";
-  if (bookId === "nawawi" || bookId === "dehlawi") return "Sahih / Canonical";
-  if (!grades || grades.length === 0) return "Classical Narration";
-  const sahih = grades.find((g) => /sahih/i.test(g.grade));
-  if (sahih) return sahih.grade;
-  const hasan = grades.find((g) => /hasan/i.test(g.grade));
-  if (hasan) return hasan.grade;
-  return grades[0].grade || "Recorded";
+  if (grades && grades.length > 0) {
+    const hasDaif = grades.some((g) => /daif|da'if|weak|mawdu|munkar/i.test(g.grade));
+    const hasSahih = grades.some((g) => /sahih/i.test(g.grade));
+    const hasHasan = grades.some((g) => /hasan/i.test(g.grade));
+    if (hasSahih && hasDaif) return "Disputed (Sahih / Da'if across scholars)";
+    if (hasSahih) return grades.find((g) => /sahih/i.test(g.grade))!.grade;
+    if (hasHasan && hasDaif) return "Disputed (Hasan / Da'if across scholars)";
+    if (hasHasan) return grades.find((g) => /hasan/i.test(g.grade))!.grade;
+    return grades[0].grade || "Recorded";
+  }
+  if (bookId === "nawawi" || bookId === "dehlawi") return "Classical Arba'in Collection";
+  return "Classical Narration";
 }
 
 function extractNarrator(englishText: string): string | undefined {
@@ -333,17 +360,26 @@ export async function fetchBookSectionHadiths(
   const cached = sectionCache.get(cacheKey);
   if (cached) return cached;
 
+  let araOk = true;
+  let urdOk = true;
+
   const [engData, araData, urdData] = await Promise.all([
     fetchJsonWithFallback<RawApiEditionResponse>(
       `${book.engEdition}/sections/${sectionNum}.min.json`
     ),
     fetchJsonWithFallback<RawApiEditionResponse>(
       `${book.araEdition}/sections/${sectionNum}.min.json`
-    ).catch(() => ({ hadiths: [] } as RawApiEditionResponse)),
+    ).catch(() => {
+      araOk = false;
+      return { hadiths: [] } as RawApiEditionResponse;
+    }),
     book.urdEdition
       ? fetchJsonWithFallback<RawApiEditionResponse>(
           `${book.urdEdition}/sections/${sectionNum}.min.json`
-        ).catch(() => ({ hadiths: [] } as RawApiEditionResponse))
+        ).catch(() => {
+          urdOk = false;
+          return { hadiths: [] } as RawApiEditionResponse;
+        })
       : Promise.resolve({ hadiths: [] } as RawApiEditionResponse),
   ]);
 
@@ -374,7 +410,10 @@ export async function fetchBookSectionHadiths(
       narratorHint: extractNarrator(h.text || ""),
     }));
 
-  sectionCache.set(cacheKey, unified);
+  // Only cache when Arabic & Urdu succeeded (prevents poisoning cache with transient network drops)
+  if (araOk && urdOk) {
+    setBoundedCache(sectionCache, cacheKey, unified, MAX_SECTION_CACHE);
+  }
   return unified;
 }
 
@@ -401,7 +440,8 @@ export async function fetchSingleHadithByNumber(
 
   const h = engData.hadiths?.[0];
   if (!h) return null;
-  const secNum = h.reference?.book || 1;
+  // Use nullish coalescing so Section 0 (Muslim Introduction / Ibn Majah Book of Sunnah) is preserved
+  const secNum = h.reference?.book ?? 1;
   const secTitle =
     catalog?.[book.id]?.sections.find((s) => s.num === secNum)?.title ||
     `Book ${secNum}`;
@@ -424,42 +464,60 @@ export async function fetchSingleHadithByNumber(
 }
 
 /**
- * Full-book search across ALL thousands of Hadiths in a selected canonical book,
- * plus instant hydration of Arabic/Urdu for the top results.
+ * Full-book search across canonical books (supports English, Arabic/Urdu script queries, and hadith numbers)
+ * with throttled batch hydration so every returned hit includes Arabic & Urdu without flooding the network.
  */
 export async function searchFullHadithBook(
   book: HadithBookMeta,
   query: string,
   gradeFilter: "All" | "Sahih" | "Hasan",
-  limit = 30
+  limit = 24
 ): Promise<{ totalMatches: number; items: UnifiedHadithRecord[] }> {
   if (!book.engEdition) return { totalMatches: 0, items: [] };
   const q = query.trim().toLowerCase();
   if (!q) return { totalMatches: 0, items: [] };
+
+  const hasArabicScript = /[\u0600-\u06FF]/.test(q);
 
   let fullEng = fullBookEngCache.get(book.id);
   if (!fullEng) {
     fullEng = await fetchJsonWithFallback<RawApiEditionResponse>(
       `${book.engEdition}.min.json`
     );
-    fullBookEngCache.set(book.id, fullEng);
+    setBoundedCache(fullBookEngCache, book.id, fullEng, MAX_FULLBOOK_CACHE);
+  }
+
+  let araTextMap: Map<number, string> | null = null;
+  if (hasArabicScript && book.araEdition) {
+    let fullAra = fullBookAraCache.get(book.id);
+    if (!fullAra) {
+      fullAra = await fetchJsonWithFallback<RawApiEditionResponse>(
+        `${book.araEdition}.min.json`
+      ).catch(() => ({ hadiths: [] } as RawApiEditionResponse));
+      if (fullAra.hadiths && fullAra.hadiths.length > 0) {
+        setBoundedCache(fullBookAraCache, book.id, fullAra, MAX_FULLBOOK_CACHE);
+      }
+    }
+    araTextMap = new Map((fullAra.hadiths || []).map((h) => [h.hadithnumber, h.text || ""]));
   }
 
   const sectionsMap = fullEng.metadata?.sections || {};
   const matchedRaw: RawApiHadith[] = [];
 
   for (const h of fullEng.hadiths || []) {
-    if (!h.text) continue;
+    if (!h.text && !araTextMap?.get(h.hadithnumber)) continue;
     const gSummary = summarizeGrade(book.id, h.grades);
     if (gradeFilter === "Sahih" && !/sahih/i.test(gSummary)) continue;
     if (gradeFilter === "Hasan" && !/hasan/i.test(gSummary)) continue;
 
-    const secKey = String(h.reference?.book || "");
+    const secKey = String(h.reference?.book ?? "");
     const secName = (sectionsMap[secKey] || "").toLowerCase();
+    const araCandidate = araTextMap?.get(h.hadithnumber) || "";
     if (
-      h.text.toLowerCase().includes(q) ||
+      (h.text || "").toLowerCase().includes(q) ||
       secName.includes(q) ||
-      String(h.hadithnumber) === q
+      String(h.hadithnumber) === q ||
+      (hasArabicScript && araCandidate.includes(query.trim()))
     ) {
       matchedRaw.push(h);
     }
@@ -467,45 +525,51 @@ export async function searchFullHadithBook(
 
   const topSlice = matchedRaw.slice(0, limit);
 
-  // Hydrate Arabic & Urdu in parallel for top 12 visible hits using individual lightweight JSONs
-  const hydrated = await Promise.all(
-    topSlice.map(async (h, idx) => {
-      const secNum = h.reference?.book || 1;
-      const secTitle = sectionsMap[String(secNum)] || `Section ${secNum}`;
-      let arabic = "";
-      let urdu = "";
-      if (idx < 12 && book.araEdition) {
+  // Hydrate all returned hits in controlled batches of 6 to avoid 48 simultaneous requests
+  const hydrated: UnifiedHadithRecord[] = [];
+  const BATCH_SIZE = 6;
+  for (let i = 0; i < topSlice.length; i += BATCH_SIZE) {
+    const chunk = topSlice.slice(i, i + BATCH_SIZE);
+    const chunkResults = await Promise.all(
+      chunk.map(async (h) => {
+        const secNum = h.reference?.book ?? 1;
+        const secTitle = sectionsMap[String(secNum)] || `Section ${secNum}`;
+        let arabic = araTextMap?.get(h.hadithnumber) || "";
+        let urdu = "";
         const [araRes, urdRes] = await Promise.all([
-          fetchJsonWithFallback<RawApiEditionResponse>(
-            `${book.araEdition}/${h.hadithnumber}.min.json`
-          ).catch(() => null),
+          !arabic && book.araEdition
+            ? fetchJsonWithFallback<RawApiEditionResponse>(
+                `${book.araEdition}/${h.hadithnumber}.min.json`
+              ).catch(() => null)
+            : Promise.resolve(null),
           book.urdEdition
             ? fetchJsonWithFallback<RawApiEditionResponse>(
                 `${book.urdEdition}/${h.hadithnumber}.min.json`
               ).catch(() => null)
             : Promise.resolve(null),
         ]);
-        arabic = araRes?.hadiths?.[0]?.text || "";
+        if (araRes?.hadiths?.[0]?.text) arabic = araRes.hadiths[0].text;
         urdu = urdRes?.hadiths?.[0]?.text || "";
-      }
 
-      return {
-        uid: `${book.id}-${h.hadithnumber}`,
-        bookId: book.id,
-        bookTitle: book.title,
-        sectionNum: secNum,
-        sectionTitle: secTitle,
-        hadithNumber: h.hadithnumber,
-        arabicNumber: h.arabicnumber,
-        arabic,
-        english: h.text || "",
-        urdu,
-        primaryGrade: summarizeGrade(book.id, h.grades),
-        grades: h.grades || [],
-        narratorHint: extractNarrator(h.text || ""),
-      } satisfies UnifiedHadithRecord;
-    })
-  );
+        return {
+          uid: `${book.id}-${h.hadithnumber}`,
+          bookId: book.id,
+          bookTitle: book.title,
+          sectionNum: secNum,
+          sectionTitle: secTitle,
+          hadithNumber: h.hadithnumber,
+          arabicNumber: h.arabicnumber,
+          arabic,
+          english: h.text || "",
+          urdu,
+          primaryGrade: summarizeGrade(book.id, h.grades),
+          grades: h.grades || [],
+          narratorHint: extractNarrator(h.text || ""),
+        } satisfies UnifiedHadithRecord;
+      })
+    );
+    hydrated.push(...chunkResults);
+  }
 
   return {
     totalMatches: matchedRaw.length,

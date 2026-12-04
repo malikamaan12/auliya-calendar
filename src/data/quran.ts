@@ -35,7 +35,7 @@ export const QURAN_AYAHS: QuranAyah[] = [
     khazainUlIrfanNote: "Khazain-ul-Irfan: Every blessed act begins with Allah's Greatest Name (Ism-e-Zat) and attributes of all-encompassing Mercy.",
     hanafiSajda: false,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/001001.mp3",
-    sha256: "kanzul-iman-001-001-verified",
+    sha256: "b9fa76d606130840d3b8a151278725d0dd87a2170ac019701c6fe0cbec383917",
   },
   {
     id: "1:2",
@@ -53,7 +53,7 @@ export const QURAN_AYAHS: QuranAyah[] = [
     khazainUlIrfanNote: "Khazain-ul-Irfan: All true praise belongs exclusively to Allah, Sustainer of all worlds—physical and spiritual.",
     hanafiSajda: false,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/001002.mp3",
-    sha256: "kanzul-iman-001-002-verified",
+    sha256: "e40269da3acbb6992788126ca68a684cbd8b26805802a2be72e4d803b219a9d1",
   },
   {
     id: "18:28",
@@ -61,17 +61,17 @@ export const QURAN_AYAHS: QuranAyah[] = [
     surahName: "Al-Kahf (Friday Sunnah)",
     surahArabic: "الكهف",
     ayahNum: 28,
-    arabicIndoPak: "وَاصْبِرْ نَفْسَكَ مَعَ الَّذِيْنَ يَدْعُوْنَ رَبَّهُمْ بِالْغَدٰوةِ وَالْعَشِيِّ يُرِيْدُوْنَ وَجْهَهٗ",
-    arabicUthmani: "وَٱصْبِرْ نَفْسَكَ مَعَ ٱلَّذِينَ يَدْعُونَ رَبَّهُم بِٱلْغَدَوٰةِ وَٱلْعَشِىِّ يُرِيدُونَ وَجْهَهُۥ",
-    transliteration: "Waṣbir nafsaka ma‘allaḏīna yad‘ūna Rabbahum bil-ġadāti wal-‘ašiyyi yurīdūna wajhah",
-    kanzulImanUrdu: "اور اپنی جان کو ان کے ساتھ مانوس رکھو جو صبح و شام اپنے رب کو پکارتے ہیں اس کی رضا چاہتے ہوئے",
-    kanzulImanEnglish: "And keep yourself attached to those who call upon their Lord morning and evening, seeking His pleasure.",
-    kanzulImanRomanUrdu: "Aur apni jaan ko un ke saath manoos rakho jo subah o shaam apne Rab ko pukarte hain Us ki raza chahte hue.",
-    kanzulImanHindi: "और अपनी जान को उनके साथ मानूस रखो जो सुबह व शाम अपने रब को पुकारते हैं उसकी रज़ा चाहते हुए।",
-    khazainUlIrfanNote: "Khazain-ul-Irfan: Direct Quranic proof for keeping the company of the pious (Suhbat-e-Salihin & Auliya Allah).",
+    arabicIndoPak: "وَاصْبِرْ نَفْسَكَ مَعَ الَّذِيْنَ يَدْعُوْنَ رَبَّهُمْ بِالْغَدٰوةِ وَالْعَشِيِّ يُرِيْدُوْنَ وَجْهَهٗ وَلَا تَعْدُ عَيْنٰكَ عَنْهُمْ ۚ تُرِيْدُ زِيْنَةَ الْحَيٰوةِ الدُّنْيَا ۚ وَلَا تُطِعْ مَنْ اَغْفَلْنَا قَلْبَهٗ عَنْ ذِكْرِنَا وَاتَّبَعَ هَوٰىهُ وَكَانَ اَمْرُهٗ فُرُطًا",
+    arabicUthmani: "وَٱصْبِرْ نَفْسَكَ مَعَ ٱلَّذِينَ يَدْعُونَ رَبَّهُم بِٱلْغَدَوٰةِ وَٱلْعَشِىِّ يُرِيدُونَ وَجْهَهُۥ ۖ وَلَا تَعْدُ عَيْنَاكَ عَنْهُمْ تُرِيدُ زِينَةَ ٱلْحَيَوٰةِ ٱلدُّنْيَا ۖ وَلَا تُطِعْ مَنْ أَغْفَلْنَا قَلْبَهُۥ عَن ذِكْرِنَا وَٱتَّبَعَ هَوَىٰهُ وَكَانَ أَمْرُهُۥ فُرُطًۭا",
+    transliteration: "Waṣbir nafsaka ma‘allaḏīna yad‘ūna Rabbahum bil-ġadāti wal-‘ašiyyi yurīdūna wajhahū wa lā ta‘du ‘aynāka ‘anhum turīdu zīnatal-ḥayātid-dunyā wa lā tuṭi‘ man aġfalnā qalbahū ‘an ḏikrinā wattaba‘a hawāhu wa kāna amruhū furuṭā",
+    kanzulImanUrdu: "اور اپنی جان ان سے مانوس رکھو جو صبح و شام اپنے رب کو پکارتے ہیں اس کی رضا چاہتے ہیں اور تمہاری آنکھیں انہیں چھوڑ کر اور پر نہ پڑیں کیا تم دنیا کی زندگانی کا سنگھار چاہو گے، اور اس کا کہا نہ مانو جس کا دل ہم نے اپنی یاد سے غافل کردیا اور وہ اپنی خواہش کے پیچھے چلا اور اس کا کام حد سے گزر گیا",
+    kanzulImanEnglish: "And restrain yourself along with those who pray to their Lord morning and evening, seeking His pleasure; and may not your sight fall on anything besides them; would you desire the adornment of the life of this world? And do not follow him whose heart We have made neglectful of Our remembrance – the one who has followed his own desires and his matter has crossed the limits.",
+    kanzulImanRomanUrdu: "Aur apni jaan un se manoos rakho jo subah o shaam apne Rab ko pukarte hain Us ki raza chahte hain aur tumhari aankhein unhein chhod kar aur par na padein, kya tum duniya ki zindagani ka singhaar chahoge, aur us ka kaha na mano jis ka dil Hum ne apni yaad se ghafil kar diya aur woh apni khwahish ke peeche chala aur us ka kaam hadd se guzar gaya.",
+    kanzulImanHindi: "और अपनी जान उनसे मानूस रखो जो सुबह व शाम अपने रब को पुकारते हैं उसकी रज़ा चाहते हैं और तुम्हारी आँखें उन्हें छोड़कर और पर न पड़ें, क्या तुम दुनिया की ज़िंदगानी का सिंगार चाहोगे, और उसका कहा न मानो जिसका दिल हमने अपनी याद से ग़ाफ़िल कर दिया और वह अपनी ख़्वाहिश के पीछे चला और उसका काम हद से गुज़र गया।",
+    khazainUlIrfanNote: "Khazain-ul-Irfan: Direct Quranic proof for keeping the company of the pious (Suhbat-e-Salihin & Auliya Allah) and avoiding the heedless.",
     hanafiSajda: false,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/018028.mp3",
-    sha256: "kanzul-iman-018-028-verified",
+    sha256: "e868558e8dcd5656c324d344f12dd34fb9325775d90dfa9f1624cd869b3a37d2",
   },
   {
     id: "67:1",
@@ -89,7 +89,7 @@ export const QURAN_AYAHS: QuranAyah[] = [
     khazainUlIrfanNote: "Khazain-ul-Irfan: Reciting Surah Al-Mulk nightly protects from the punishment of the grave (Tirmidhi).",
     hanafiSajda: false,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/067001.mp3",
-    sha256: "kanzul-iman-067-001-verified",
+    sha256: "c885edcb2603153c5c9b48f53fce15c957741116ece8bf36deda897d0e9456f5",
   },
   {
     id: "84:21",
@@ -107,7 +107,7 @@ export const QURAN_AYAHS: QuranAyah[] = [
     khazainUlIrfanNote: "Hanafi Fiqh (Bahar-e-Shariat): Sajda-e-Tilawat is Wajib here (#13 of the 14 Hanafi Sajdas).",
     hanafiSajda: true,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/084021.mp3",
-    sha256: "kanzul-iman-084-021-verified",
+    sha256: "3ec66641c0f6cb0471ef79bd1d9584b65c29f75529276cd4a7494a0cebc3f804",
   },
   {
     id: "96:19",
@@ -125,7 +125,7 @@ export const QURAN_AYAHS: QuranAyah[] = [
     khazainUlIrfanNote: "Hanafi Fiqh: The 14th and final Wajib Sajda-e-Tilawat in the Holy Quran.",
     hanafiSajda: true,
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/096019.mp3",
-    sha256: "kanzul-iman-096-019-verified",
+    sha256: "c4425d19e4f63b65aaede256c8bde67a13e5f7c43e07d4c3c2daebd6741a468b",
   },
   {
     id: "22:77",
@@ -133,18 +133,18 @@ export const QURAN_AYAHS: QuranAyah[] = [
     surahName: "Al-Hajj",
     surahArabic: "الحج",
     ayahNum: 77,
-    arabicIndoPak: "يٰٓاَيُّهَا الَّذِيْنَ اٰمَنُوا ارْكَعُوْا وَاسْجُدُوْا وَاعْبُدُوْا رَبَّكُمْ",
-    arabicUthmani: "يَـٰٓأَيُّهَا ٱلَّذِينَ ءَامَنُوا۟ ٱرْكَعُوا۟ وَٱسْجُدُوا۟ وَٱعْبُدُوا۟ رَبَّكُمْ",
-    transliteration: "Yā ayyuhallaḏīna āmanurka‘ū wasjudū wa‘budū Rabbakum",
-    kanzulImanUrdu: "اے ایمان والو رکوع اور سجدہ کرو اور اپنے رب کی بندگی کرو",
-    kanzulImanEnglish: "O believers! Bow down (in Ruku) and prostrate (in Sajdah) and worship your Lord.",
-    kanzulImanRomanUrdu: "Aye Iman walo ruku aur sajda karo aur apne Rab ki bandagi karo.",
-    kanzulImanHindi: "ऐ ईमान वालो रुकू और सजदा करो और अपने रब की बंदगी करो।",
+    arabicIndoPak: "يٰٓاَيُّهَا الَّذِيْنَ اٰمَنُوا ارْكَعُوْا وَاسْجُدُوْا وَاعْبُدُوْا رَبَّكُمْ وَافْعَلُوا الْخَيْرَ لَعَلَّكُمْ تُفْلِحُوْنَ",
+    arabicUthmani: "يَـٰٓأَيُّهَا ٱلَّذِينَ ءَامَنُوا۟ ٱرْكَعُوا۟ وَٱسْجُدُوا۟ وَٱعْبُدُوا۟ رَبَّكُمْ وَٱفْعَلُوا۟ ٱلْخَيْرَ لَعَلَّكُمْ تُفْلِحُونَ",
+    transliteration: "Yā ayyuhallaḏīna āmanurka‘ū wasjudū wa‘budū Rabbakum waf‘alul-khayra la‘allakum tufliḥūn",
+    kanzulImanUrdu: "اے ایمان والو! رکوع اور سجدہ کرو اور اپنے رب کی بندگی کرو اور بھلے کام کرو اس امید پر کہ تمہیں چھٹکارا ہو",
+    kanzulImanEnglish: "O People who Believe, bow and prostrate yourselves, and worship your Lord, and do good deeds in the hope of attaining salvation.",
+    kanzulImanRomanUrdu: "Aye Iman walo! Ruku aur sajda karo aur apne Rab ki bandagi karo aur bhale kaam karo is umeed par ke tumhein chhutkara ho.",
+    kanzulImanHindi: "ऐ ईमान वालो! रुकू और सजदा करो और अपने रब की बंदगी करो और भले काम करो इस उम्मीद पर कि तुम्हें छुटकारा हो।",
     khazainUlIrfanNote: "Note: In Hanafi Madhhab, the 2nd Sajda of Surah Al-Hajj (22:77) is NOT a Sajda-e-Tilawat (only 22:18 is Wajib). Some Shafi'i Mushafs mark 22:77.",
     hanafiSajda: false,
     shafiiOnlySajdaNote: "Excluded from the 14 Hanafi Sajdas (Shafi'i-only marker; Hanafi Sajda in Al-Hajj is at 22:18).",
     audioUrl: "https://everyayah.com/data/Alafasy_128kbps/022077.mp3",
-    sha256: "kanzul-iman-022-077-verified",
+    sha256: "750e51ba6aa4e680e679dc3ce40c756f5e2af6c7ec91532ab1bd4e2adc6f1013",
   },
 ];
 
@@ -212,10 +212,30 @@ export const HANAFI_SAJDA_ITEMS: HanafiSajdaItem[] = [
 
 export const HANAFI_SAJDA_REFS = new Set(HANAFI_SAJDA_ITEMS.map((s) => s.ref));
 
-export function getEveryAyahUrl(surahNum: number, ayahNum: number): string {
+export interface QuranReciter {
+  id: string;
+  name: string;
+  style: string;
+}
+
+export const QURAN_RECITERS: QuranReciter[] = [
+  { id: "Alafasy_128kbps", name: "Mishary Rashid Alafasy", style: "Murattal" },
+  { id: "Husary_128kbps", name: "Mahmoud Khalil Al-Husary", style: "Murattal" },
+  { id: "Abdurrahmaan_As-Sudais_192kbps", name: "Abdurrahman As-Sudais", style: "Haramain" },
+  { id: "Minshawy_Murattal_128kbps", name: "Muhammad Siddiq Al-Minshawi", style: "Murattal" },
+];
+
+export function getEveryAyahUrl(
+  surahNum: number,
+  ayahNum: number,
+  reciterId = "Alafasy_128kbps"
+): string {
+  const safeReciter = QURAN_RECITERS.some((r) => r.id === reciterId)
+    ? reciterId
+    : "Alafasy_128kbps";
   const s = String(surahNum).padStart(3, "0");
   const a = String(ayahNum).padStart(3, "0");
-  return `https://everyayah.com/data/Alafasy_128kbps/${s}${a}.mp3`;
+  return `https://everyayah.com/data/${safeReciter}/${s}${a}.mp3`;
 }
 
 export function toArabicIndicDigits(num: number): string {

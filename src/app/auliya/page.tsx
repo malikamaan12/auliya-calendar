@@ -70,6 +70,7 @@ interface AuliyaUiStrings {
   silsilaNaqshbandi: string;
   silsilaSuhrawardi: string;
   silsilaRazavi: string;
+  silsilaJunaydi?: string;
   directoryHeading: string;
   noResults: string;
   birth: string;
@@ -904,6 +905,30 @@ function AuliyaInner() {
   const [barsiDay, setBarsiDay] = useState(11);
   const [barsiMonth, setBarsiMonth] = useState(4);
 
+  const copyTimerRef = useRef<number | null>(null);
+
+  const cancelSpeech = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelSpeech();
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Stop narration when switching away from the Media tab
+  useEffect(() => {
+    if (activeTab !== "video") {
+      cancelSpeech();
+    }
+  }, [activeTab]);
+
   const getSilsilaLabel = (silsila: string): string => {
     switch (silsila) {
       case "All":
@@ -918,6 +943,8 @@ function AuliyaInner() {
         return ui.silsilaSuhrawardi;
       case "Razavi":
         return ui.silsilaRazavi;
+      case "Junaydi":
+        return ui.silsilaJunaydi || (lang === "ur" || lang === "fa" ? "سلسلہ جنیدیہ" : lang === "ar" ? "الطريقة الجنيدية" : "Silsila Junaydiyah");
       default:
         return tp(lang, silsila);
     }
@@ -970,7 +997,7 @@ function AuliyaInner() {
     allAuliya.find((a) => a.id === selectedId) || filtered[0] || allAuliya[0];
   const activeSaintId = saint.id;
 
-  // Auto-orbit effect for 360° Ziyarat viewer
+  // Auto-orbit effect for Panoramic Ziyarat viewer
   useEffect(() => {
     if (!autoOrbit || activeTab !== "ziyarat" || isDragging360) return;
     const interval = window.setInterval(() => {
@@ -979,7 +1006,7 @@ function AuliyaInner() {
     return () => window.clearInterval(interval);
   }, [autoOrbit, activeTab, isDragging360]);
 
-  // Ambient Web Audio generator for 360° Ziyarat
+  // Ambient Web Audio generator for Panoramic Ziyarat
   useEffect(() => {
     if (!ambientOn) {
       if (audioCtxRef.current) {
@@ -1018,21 +1045,27 @@ function AuliyaInner() {
     };
   }, [ambientOn]);
 
-  // Documentary Cinema auto-advance & optional speech synthesis
+  // Biographical Storyboard auto-advance & optional speech synthesis
   const currentVideo =
     saint.videos && saint.videos.length > 0
       ? saint.videos[Math.min(selectedVideoIdx, saint.videos.length - 1)]
       : null;
 
   useEffect(() => {
-    if (!isPlayingVideo || !currentVideo) return;
+    if (!isPlayingVideo || !currentVideo) {
+      cancelSpeech();
+      return;
+    }
     const scripts = currentVideo.narrationScript;
     if (voiceNarrationOn && typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(scripts[videoStepIdx] || "");
+      utter.lang = "en-US";
       utter.rate = 0.94;
       utter.pitch = 0.98;
       window.speechSynthesis.speak(utter);
+    } else {
+      cancelSpeech();
     }
     const timer = window.setTimeout(() => {
       if (videoStepIdx + 1 < scripts.length) {
@@ -1044,10 +1077,12 @@ function AuliyaInner() {
     }, 6500);
     return () => {
       window.clearTimeout(timer);
+      cancelSpeech();
     };
   }, [isPlayingVideo, videoStepIdx, currentVideo, voiceNarrationOn]);
 
   const handleSelectSaint = (id: string) => {
+    cancelSpeech();
     setSelectedId(id);
     setActiveHotspotId(null);
     setWirdCount(0);
@@ -1069,25 +1104,44 @@ function AuliyaInner() {
       navigator.clipboard.writeText(text).catch(() => {});
     }
     setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(null), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedKey(null);
+      copyTimerRef.current = null;
+    }, 1800);
   };
 
   const speakSalawatOrText = (text: string) => {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "en-US";
       utter.rate = 0.92;
       window.speechSynthesis.speak(utter);
     }
   };
 
-  // React Flow Shajrah-e-Tayyibah Lineage Graph
+  // Historically Accurate React Flow Shajrah-e-Tayyibah Lineage Graph
   const { nodes, edges } = useMemo(() => {
+    const ancestorStyle = (borderColor: string) => ({
+      background: "#121931",
+      color: "#FFFFFF",
+      border: `1px solid ${borderColor}`,
+      borderRadius: "12px",
+      padding: "8px 12px",
+      fontSize: "11px",
+      width: 205,
+      textAlign: "center" as const,
+      whiteSpace: "pre-line" as const,
+    });
+
     const rfNodes: Node[] = [
       {
         id: "prophet",
-        position: { x: 260, y: 10 },
-        data: { label: "Sayyiduna Muhammad ﷺ (Khatam-un-Nabiyyin)" },
+        position: { x: 350, y: 10 },
+        data: { label: "Sayyiduna Muhammad ﷺ\n(Khatam-un-Nabiyyin)" },
         style: {
           background: "linear-gradient(135deg, #DF98FA, #9055FF)",
           color: "#FFFFFF",
@@ -1098,68 +1152,118 @@ function AuliyaInner() {
           fontSize: "12px",
           width: 260,
           textAlign: "center",
+          whiteSpace: "pre-line",
         },
       },
       {
         id: "ali",
-        position: { x: 260, y: 100 },
-        data: { label: "Imam Ali ibn Abi Talib (رضي الله عنه)" },
-        style: {
-          background: "#121931",
-          color: "#FFFFFF",
-          border: "1px solid #A44AFF",
-          borderRadius: "12px",
-          padding: "8px 14px",
-          fontSize: "12px",
-          width: 260,
-          textAlign: "center",
-        },
+        position: { x: 200, y: 105 },
+        data: { label: "Imam Ali ibn Abi Talib (رضي الله عنه)\n(Qadri, Chishti & Junaydi Chains)" },
+        style: ancestorStyle("#A44AFF"),
+      },
+      {
+        id: "abu-bakr",
+        position: { x: 640, y: 105 },
+        data: { label: "Sayyiduna Abu Bakr as-Siddiq (رضي الله عنه)\n(Naqshbandi Golden Chain)" },
+        style: ancestorStyle("#F9B091"),
+      },
+      {
+        id: "hasan-basri",
+        position: { x: 200, y: 200 },
+        data: { label: "Imam Hasan al-Basri (رحمة الله عليه)\n(d. 110 AH · Basra)" },
+        style: ancestorStyle("#A44AFF"),
+      },
+      {
+        id: "junayd-baghdadi",
+        position: { x: 75, y: 295 },
+        data: { label: "Imam Junayd al-Baghdadi\n(Sayyid-ut-Ta'ifah · d. 298 AH)" },
+        style: ancestorStyle("#A44AFF"),
+      },
+      {
+        id: "usman-harooni",
+        position: { x: 385, y: 295 },
+        data: { label: "Khwaja Usman Harooni\n(Murshid of Gharib Nawaz)" },
+        style: ancestorStyle("#4ADE80"),
+      },
+      {
+        id: "baqi-billah",
+        position: { x: 640, y: 295 },
+        data: { label: "Khwaja Baqi Billah (Delhi)\n(Naqshbandi Pioneer in India)" },
+        style: ancestorStyle("#F9B091"),
+      },
+      {
+        id: "shah-aale-rasool",
+        position: { x: 20, y: 495 },
+        data: { label: "Shah Aale Rasool Marehrawi\n(Qadri Barkatiyyah Chain)" },
+        style: ancestorStyle("#A44AFF"),
+      },
+      {
+        id: "baba-farid",
+        position: { x: 385, y: 495 },
+        data: { label: "Baba Fariduddin Ganjshakar\n(Pakpattan · Chishti)" },
+        style: ancestorStyle("#4ADE80"),
+      },
+      {
+        id: "chiragh-dehlavi",
+        position: { x: 385, y: 690 },
+        data: { label: "Khwaja Nasiruddin Chiragh Dehlavi\n(Lamp of Delhi · Chishti)" },
+        style: ancestorStyle("#4ADE80"),
       },
     ];
 
     const positions: Record<string, { x: number; y: number }> = {
-      "ghaus-e-azam": { x: 70, y: 210 },
-      "ala-hazrat": { x: 70, y: 340 },
-      "khwaja-moinuddin": { x: 280, y: 210 },
-      "nizamuddin-auliya": { x: 280, y: 310 },
-      "banda-nawaz": { x: 280, y: 410 },
-      "data-ganj-bakhsh": { x: 490, y: 210 },
-      "mujaddid-alf-thani": { x: 490, y: 340 },
+      "ghaus-e-azam": { x: 20, y: 395 },
+      "data-ganj-bakhsh": { x: 205, y: 395 },
+      "ala-hazrat": { x: 20, y: 595 },
+      "khwaja-moinuddin": { x: 385, y: 395 },
+      "nizamuddin-auliya": { x: 385, y: 595 },
+      "banda-nawaz": { x: 385, y: 790 },
+      "mujaddid-alf-thani": { x: 640, y: 395 },
     };
 
-    allAuliya
-      .filter((a) => a.status === "Published")
-      .forEach((a) => {
-        const isSelected = a.id === activeSaintId;
-        const primaryLabel =
-          lang === "ar"
-            ? a.arabicName || a.name
-            : lang === "ur" || lang === "fa"
-            ? a.urduName || a.name
-            : a.name;
-        rfNodes.push({
-          id: a.id,
-          position: positions[a.id] || { x: 280, y: 250 },
-          data: {
-            label: `${primaryLabel}\n(${a.silsila} · ${a.city})`,
-          },
-          style: {
-            background: isSelected
-              ? "linear-gradient(135deg, rgba(249,176,145,0.32), rgba(144,85,255,0.55))"
-              : "#121931",
-            color: "#FFFFFF",
-            border: isSelected ? "2px solid #F9B091" : "1px solid #242F54",
-            borderRadius: "12px",
-            padding: "10px 12px",
-            fontSize: "11px",
-            fontWeight: isSelected ? 700 : 500,
-            width: 190,
-            textAlign: "center",
-            whiteSpace: "pre-line",
-            cursor: "pointer",
-          },
-        });
+    const existingIds = new Set<string>(rfNodes.map((n) => n.id));
+    const publishedSaints = allAuliya.filter((a) => a.status === "Published");
+    let extraCol = 0;
+
+    publishedSaints.forEach((a) => {
+      const isSelected = a.id === activeSaintId;
+      const primaryLabel =
+        lang === "ar"
+          ? a.arabicName || a.name
+          : lang === "ur" || lang === "fa"
+          ? a.urduName || a.name
+          : a.name;
+
+      let pos = positions[a.id];
+      if (!pos) {
+        pos = { x: 640 + (extraCol % 2) * 215, y: 515 + Math.floor(extraCol / 2) * 105 };
+        extraCol += 1;
+      }
+
+      existingIds.add(a.id);
+      rfNodes.push({
+        id: a.id,
+        position: pos,
+        data: {
+          label: `${primaryLabel}\n(${a.silsila} · ${a.city})`,
+        },
+        style: {
+          background: isSelected
+            ? "linear-gradient(135deg, rgba(249,176,145,0.32), rgba(144,85,255,0.55))"
+            : "#121931",
+          color: "#FFFFFF",
+          border: isSelected ? "2px solid #F9B091" : "1px solid #242F54",
+          borderRadius: "12px",
+          padding: "10px 12px",
+          fontSize: "11px",
+          fontWeight: isSelected ? 700 : 500,
+          width: 190,
+          textAlign: "center",
+          whiteSpace: "pre-line",
+          cursor: "pointer",
+        },
       });
+    });
 
     const rfEdges: Edge[] = [
       {
@@ -1167,65 +1271,102 @@ function AuliyaInner() {
         source: "prophet",
         target: "ali",
         animated: true,
+        style: { stroke: "#A44AFF", strokeWidth: 2 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "#A44AFF" },
+      },
+      {
+        id: "e-prophet-abubakr",
+        source: "prophet",
+        target: "abu-bakr",
+        animated: true,
         style: { stroke: "#F9B091", strokeWidth: 2 },
         markerEnd: { type: MarkerType.ArrowClosed, color: "#F9B091" },
       },
       {
-        id: "e-ali-ghaus",
+        id: "e-ali-hasan",
         source: "ali",
-        target: "ghaus-e-azam",
+        target: "hasan-basri",
         animated: true,
         style: { stroke: "#A44AFF" },
       },
       {
-        id: "e-ghaus-razavi",
+        id: "e-hasan-junayd",
+        source: "hasan-basri",
+        target: "junayd-baghdadi",
+        animated: true,
+        style: { stroke: "#A44AFF" },
+      },
+      {
+        id: "e-hasan-usman",
+        source: "hasan-basri",
+        target: "usman-harooni",
+        animated: true,
+        style: { stroke: "#4ADE80" },
+      },
+      {
+        id: "e-abubakr-baqi",
+        source: "abu-bakr",
+        target: "baqi-billah",
+        animated: true,
+        style: { stroke: "#F9B091" },
+      },
+      {
+        id: "e-ghaus-shah",
         source: "ghaus-e-azam",
-        target: "ala-hazrat",
+        target: "shah-aale-rasool",
         animated: true,
         style: { stroke: "#A44AFF" },
       },
       {
-        id: "e-ali-khwaja",
-        source: "ali",
-        target: "khwaja-moinuddin",
-        animated: true,
-        style: { stroke: "#4ADE80" },
-      },
-      {
-        id: "e-khwaja-nizam",
+        id: "e-khwaja-farid",
         source: "khwaja-moinuddin",
-        target: "nizamuddin-auliya",
+        target: "baba-farid",
         animated: true,
         style: { stroke: "#4ADE80" },
       },
       {
-        id: "e-nizam-banda",
+        id: "e-nizam-chiragh",
         source: "nizamuddin-auliya",
-        target: "banda-nawaz",
+        target: "chiragh-dehlavi",
         animated: true,
         style: { stroke: "#4ADE80" },
-      },
-      {
-        id: "e-ali-data",
-        source: "ali",
-        target: "data-ganj-bakhsh",
-        animated: true,
-        style: { stroke: "#F9B091" },
-      },
-      {
-        id: "e-data-mujaddid",
-        source: "data-ganj-bakhsh",
-        target: "mujaddid-alf-thani",
-        animated: true,
-        style: { stroke: "#F9B091" },
       },
     ];
+
+    const silsilaEdgeColor = (silsila: string): string => {
+      if (silsila === "Chishti") return "#4ADE80";
+      if (silsila === "Naqshbandi") return "#F9B091";
+      return "#A44AFF";
+    };
+
+    publishedSaints.forEach((a) => {
+      let sourceId: string;
+      if (a.murshidId && existingIds.has(a.murshidId)) {
+        sourceId = a.murshidId;
+      } else if (a.id === "ghaus-e-azam") {
+        sourceId = "junayd-baghdadi";
+      } else if (a.silsila === "Naqshbandi") {
+        sourceId = "abu-bakr";
+      } else {
+        sourceId = "ali";
+      }
+      if (sourceId !== a.id) {
+        rfEdges.push({
+          id: `e-${sourceId}-${a.id}`,
+          source: sourceId,
+          target: a.id,
+          animated: true,
+          style: { stroke: silsilaEdgeColor(a.silsila) },
+        });
+      }
+    });
 
     return { nodes: rfNodes, edges: rfEdges };
   }, [allAuliya, activeSaintId, lang]);
 
-  // Convert yawDeg (0..360) into CSS object-position X% (0..100)
-  const panXPct = Math.round((yawDeg / 360) * 100);
+  // Convert yawDeg (0..360) into CSS translation offsets for unified pan/zoom canvas
+  const panOffsetX = -((yawDeg / 360) * 32);
+  const panOffsetY = -(((pitchPct - 20) / 60) * 24);
   const activeHotspot =
     saint.hotspots.find((h) => h.id === activeHotspotId) || saint.hotspots[0] || null;
 
@@ -1252,7 +1393,7 @@ function AuliyaInner() {
     { id: "map", label: t(lang, "auliyaTabMap"), icon: Compass },
   ];
 
-  const silsilaOptions = ["All", "Qadri", "Chishti", "Naqshbandi", "Razavi"] as const;
+  const silsilaOptions = ["All", "Qadri", "Chishti", "Naqshbandi", "Junaydi", "Suhrawardi", "Razavi"] as const;
 
   return (
     <div className="space-y-3.5 sm:space-y-6">
@@ -2135,7 +2276,7 @@ function AuliyaInner() {
             </div>
           )}
 
-          {/* TAB 3: 360° VIRTUAL ZIYARAT VIEWER */}
+          {/* TAB 3: INTERACTIVE PANORAMIC ZIYARAT VIEWER */}
           {activeTab === "ziyarat" && (
             <section className="bento-card p-6 space-y-5">
               <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
@@ -2144,7 +2285,7 @@ function AuliyaInner() {
                     className="text-lg font-bold"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    {t(lang, "auliyaTabZiyarat")} — {getPrimaryHeading(saint)}
+                    Interactive Panoramic Ziyarat — {getPrimaryHeading(saint)}
                   </h3>
                   <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
                     {ui.distanceFromYou}:{" "}
@@ -2261,7 +2402,7 @@ function AuliyaInner() {
                 </div>
               </div>
 
-              {/* Interactive 360° Drag Viewport */}
+              {/* Interactive Panoramic Drag Viewport — image + hotspots share unified transform */}
               <div
                 onPointerDown={(e) => {
                   setIsDragging360(true);
@@ -2295,23 +2436,56 @@ function AuliyaInner() {
                 className="relative h-80 sm:h-96 rounded-2xl overflow-hidden border bg-[#040C23] select-none cursor-grab active:cursor-grabbing"
                 style={{ borderColor: "var(--border-hairline)" }}
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={resolvePublicAssetUrl(saint.shrineImage)}
-                  alt={saint.name}
-                  draggable={false}
+                <div
+                  className="relative w-[148%] h-[132%] transition-transform duration-150 origin-center"
                   style={{
-                    objectPosition: `${panXPct}% ${pitchPct}%`,
-                    transform: `scale(${zoom})`,
-                    filter:
-                      lightingMode === "day"
-                        ? "brightness(1.06) contrast(1.04)"
-                        : lightingMode === "golden"
-                        ? "sepia(0.18) saturate(1.25) brightness(0.98)"
-                        : "brightness(0.72) contrast(1.18) hue-rotate(-12deg)",
+                    transform: `translate(${panOffsetX}%, ${panOffsetY}%) scale(${zoom})`,
                   }}
-                  className="w-full h-full object-cover transition-transform duration-150"
-                />
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolvePublicAssetUrl(saint.shrineImage)}
+                    alt={saint.name}
+                    draggable={false}
+                    style={{
+                      filter:
+                        lightingMode === "day"
+                          ? "brightness(1.06) contrast(1.04)"
+                          : lightingMode === "golden"
+                          ? "sepia(0.18) saturate(1.25) brightness(0.98)"
+                          : "brightness(0.72) contrast(1.18) hue-rotate(-12deg)",
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+
+                  {/* Interactive Hotspots anchored inside the transformed panoramic canvas */}
+                  {saint.hotspots.map((spot, idx) => {
+                    const isSpotActive =
+                      (activeHotspot && activeHotspot.id === spot.id) || false;
+                    return (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveHotspotId(spot.id);
+                        }}
+                        style={{ left: `${spot.xPct}%`, top: `${spot.yPct}%` }}
+                        className={`absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full text-xs font-bold shadow-lg inline-flex items-center gap-1.5 transition-transform hover:scale-105 cursor-pointer ${
+                          isSpotActive
+                            ? "bg-[#F9B091] text-[#040C23] ring-4 ring-[#F9B091]/40"
+                            : "bg-[#121931]/90 text-white border border-[#F9B091]"
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full bg-[#A44AFF] text-white text-[10px] flex items-center justify-center tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <span>{spot.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="absolute inset-0 bg-gradient-to-t from-[#040C23]/85 via-transparent to-[#040C23]/45 pointer-events-none" />
 
                 {/* Top Compass & Bearing HUD */}
@@ -2326,33 +2500,6 @@ function AuliyaInner() {
                     {ui.dragHint}
                   </div>
                 </div>
-
-                {/* Interactive Hotspots */}
-                {saint.hotspots.map((spot, idx) => {
-                  const isSpotActive =
-                    (activeHotspot && activeHotspot.id === spot.id) || false;
-                  return (
-                    <button
-                      key={spot.id}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveHotspotId(spot.id);
-                      }}
-                      style={{ left: `${spot.xPct}%`, top: `${spot.yPct}%` }}
-                      className={`absolute -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-full text-xs font-bold shadow-lg inline-flex items-center gap-1.5 transition-transform hover:scale-105 cursor-pointer ${
-                        isSpotActive
-                          ? "bg-[#F9B091] text-[#040C23] ring-4 ring-[#F9B091]/40"
-                          : "bg-[#121931]/90 text-white border border-[#F9B091]"
-                      }`}
-                    >
-                      <span className="w-4 h-4 rounded-full bg-[#A44AFF] text-white text-[10px] flex items-center justify-center tabular-nums">
-                        {idx + 1}
-                      </span>
-                      <span>{spot.title}</span>
-                    </button>
-                  );
-                })}
 
                 {/* Active Hotspot Detail Overlay */}
                 {activeHotspot && (
@@ -2521,7 +2668,7 @@ function AuliyaInner() {
             </section>
           )}
 
-          {/* TAB 4: AUDIO & VIDEO DOCUMENTARY VIEWER */}
+          {/* TAB 4: NARRATED BIOGRAPHICAL STORYBOARD */}
           {activeTab === "video" && (
             <section className="bento-card p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -2530,11 +2677,11 @@ function AuliyaInner() {
                     className="text-lg font-bold"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    {t(lang, "auliyaTabMedia")} — {getPrimaryHeading(saint)}
+                    Narrated Biographical Storyboard — {getPrimaryHeading(saint)}
                   </h3>
                   {currentVideo && (
                     <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                      {currentVideo.description}
+                      {currentVideo.description} (Illustrated architectural storyboard with optional browser speech narration.)
                     </p>
                   )}
                 </div>
@@ -2548,6 +2695,7 @@ function AuliyaInner() {
                           key={v.id}
                           type="button"
                           onClick={() => {
+                            cancelSpeech();
                             setSelectedVideoIdx(idx);
                             setVideoStepIdx(0);
                             setIsPlayingVideo(false);
@@ -2573,7 +2721,7 @@ function AuliyaInner() {
 
               {currentVideo ? (
                 <>
-                  {/* Cinema Player Viewport */}
+                  {/* Storyboard Player Viewport */}
                   <div
                     className="relative h-80 sm:h-96 rounded-2xl overflow-hidden border bg-[#040C23]"
                     style={{ borderColor: "var(--border-hairline)" }}
@@ -2600,7 +2748,7 @@ function AuliyaInner() {
 
                     <div className="absolute top-4 inset-x-4 flex items-center justify-between gap-2">
                       <span className="px-3 py-1 rounded-full bg-[#040C23]/85 border border-white/15 text-[11px] font-semibold text-[#F9B091]">
-                        {currentVideo.category} · {currentVideo.duration}
+                        Storyboard · {currentVideo.category} · {currentVideo.duration}
                       </span>
                       <button
                         type="button"

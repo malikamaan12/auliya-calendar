@@ -237,20 +237,23 @@ export const DAILY_DUAS_LIBRARY: DuaEntry[] = [
   {
     id: "dua-entering-masjid",
     title: "Dua When Entering & Leaving the Masjid",
-    actionTrigger: "Entering the Masjid",
+    actionTrigger: "Entering & Leaving the Masjid",
     actionCategory: "Wudu & Masjid",
     suggestedWaqt: ["fajr", "dhuhr", "asr", "maghrib", "isha", "jumuah"],
-    arabic: "اللَّهُمَّ افْتَحْ لِي أَبْوَابَ رَحْمَتِكَ",
-    transliteration: "Allahumma-ftah li abwaba rahmatik.",
-    translation: "O Allah, open for me the gates of Your Mercy.",
+    arabic:
+      "اللَّهُمَّ افْتَحْ لِي أَبْوَابَ رَحْمَتِكَ • اللَّهُمَّ إِنِّي أَسْأَلُكَ مِنْ فَضْلِكَ",
+    transliteration:
+      "Entering: Allahumma-ftah li abwaba rahmatik. • Leaving: Allahumma inni as'aluka min fadlik.",
+    translation:
+      "Entering: O Allah, open for me the gates of Your Mercy. • Leaving: O Allah, indeed I ask You from Your bounty.",
     reference: "Sahih Muslim #713",
-    virtue: "Step in with the right foot after sending Salawat upon the Prophet ﷺ.",
+    virtue: "Step in with the right foot and exit with the left foot after sending Salawat upon the Prophet ﷺ.",
     recommendedCount: 3,
     wordBreakdown: [
-      { arabic: "اللَّهُمَّ", translit: "Allahumma", meaning: "O Allah" },
-      { arabic: "افْتَحْ لِي", translit: "Iftah li", meaning: "Open for me" },
-      { arabic: "أَبْوَابَ", translit: "Abwaba", meaning: "The doors/gates" },
-      { arabic: "رَحْمَتِكَ", translit: "Rahmatik", meaning: "Of Your Mercy" },
+      { arabic: "افْتَحْ لِي", translit: "Iftah li", meaning: "Open for me (entering)" },
+      { arabic: "أَبْوَابَ رَحْمَتِكَ", translit: "Abwaba rahmatik", meaning: "Gates of Your Mercy" },
+      { arabic: "أَسْأَلُكَ", translit: "As'aluka", meaning: "I ask You (leaving)" },
+      { arabic: "مِنْ فَضْلِكَ", translit: "Min fadlik", meaning: "From Your bounty" },
     ],
   },
   {
@@ -325,15 +328,16 @@ export const DAILY_DUAS_LIBRARY: DuaEntry[] = [
     actionCategory: "Protection & Relief",
     suggestedWaqt: ["asr", "maghrib", "tahajjud", "anytime"],
     arabic:
-      "اللَّهُمَّ إِنِّي أَعُوذُ بِكَ مِنَ الْهَمِّ وَالْحَزَنِ، وَالْعَجْزِ وَالْكَسَلِ، وَالْبُخْلِ وَالْجُبْنِ، وَضَلَعِ الدَّيْنِ وَغَلَبَةِ الرِّجَالِ",
+      "لَا إِلٰهَ إِلَّا أَنْتَ سُبْحَانَكَ إِنِّي كُنْتُ مِنَ الظَّالِمِينَ • اللَّهُمَّ إِنِّي أَعُوذُ بِكَ مِنَ الْهَمِّ وَالْحَزَنِ، وَالْعَجْزِ وَالْكَسَلِ، وَالْبُخْلِ وَالْجُبْنِ، وَضَلَعِ الدَّيْنِ وَغَلَبَةِ الرِّجَالِ",
     transliteration:
-      "Allahumma inni a'udhu bika minal-hammi wal-hazan, wal-'ajzi wal-kasal, wal-bukhli wal-jubn, wa dala'id-dayni wa ghalabatir-rijal.",
+      "La ilaha illa Anta Subhanaka inni kuntu minaz-zalimin • Allahumma inni a'udhu bika minal-hammi wal-hazan, wal-'ajzi wal-kasal, wal-bukhli wal-jubn, wa dala'id-dayni wa ghalabatir-rijal.",
     translation:
-      "O Allah, I seek refuge in You from anxiety and sorrow, from weakness and laziness, from miserliness and cowardice, and from the burden of debt and being overpowered by men.",
-    reference: "Sahih al-Bukhari #6369",
-    virtue: "The Messenger of Allah ﷺ recited this frequently to uplift the heart and remove heaviness.",
+      "There is none worthy of worship except You; Glory be to You! Truly I have been among the wrongdoers. • O Allah, I seek refuge in You from anxiety and sorrow, from weakness and laziness, from miserliness and cowardice, and from the burden of debt and being overpowered by men.",
+    reference: "Surah Al-Anbiya 21:87 (Jami' at-Tirmidhi #3505) & Sahih al-Bukhari #6369",
+    virtue: "No Muslim supplicates with Ayat-e-Karima for anything except that Allah responds, and the Messenger of Allah ﷺ recited this refuge frequently to remove grief.",
     recommendedCount: 7,
     wordBreakdown: [
+      { arabic: "لَا إِلٰهَ إِلَّا أَنْتَ سُبْحَانَكَ", translit: "La ilaha illa Anta Subhanak", meaning: "None worthy of worship but You, Glory to You" },
       { arabic: "الْهَمِّ وَالْحَزَنِ", translit: "Al-hammi wal-hazan", meaning: "Worry and grief" },
       { arabic: "الْعَجْزِ وَالْكَسَلِ", translit: "Al-'ajzi wal-kasal", meaning: "Helplessness and laziness" },
       { arabic: "ضَلَعِ الدَّيْنِ", translit: "Dala'id-dayn", meaning: "Crushing burden of debt" },

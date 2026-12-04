@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Sparkles,
@@ -1163,6 +1163,61 @@ const STORAGE_REMINDERS = "auliya_dhikr_reminders_v1";
 const STORAGE_CHECKLIST_ITEMS = "auliya_custom_checklist_v1";
 const STORAGE_LEARNED_DUAS = "auliya_learned_duas_v1";
 const STORAGE_FAVORITE_DUAS = "auliya_favorite_duas_v1";
+const STORAGE_LITANY_COUNTS = "auliya_tasbih_litany_counts_v1";
+
+function getCityClockParts(date: Date, timeZone: string): {
+  dateKey: string;
+  hour: number;
+  minute: number;
+  hhmm: string;
+  dayOfYear: number;
+} {
+  const pad2 = (n: number) => String(n).padStart(2, "0");
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const getNum = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+    const year = getNum("year") || date.getUTCFullYear();
+    const month = getNum("month") || 1;
+    const day = getNum("day") || 1;
+    const rawHour = getNum("hour");
+    const hour = rawHour === 24 ? 0 : rawHour;
+    const minute = getNum("minute");
+    const dayOfYear = Math.floor(
+      (Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 0)) / 86400000
+    );
+    return {
+      dateKey: `${year}-${pad2(month)}-${pad2(day)}`,
+      hour,
+      minute,
+      hhmm: `${pad2(hour)}:${pad2(minute)}`,
+      dayOfYear,
+    };
+  } catch {
+    const year = date.getFullYear();
+    const month = date.getMonth() + 1;
+    const day = date.getDate();
+    const hour = date.getHours();
+    const minute = date.getMinutes();
+    const dayOfYear = Math.floor(
+      (Date.UTC(year, month - 1, day) - Date.UTC(year, 0, 0)) / 86400000
+    );
+    return {
+      dateKey: `${year}-${pad2(month)}-${pad2(day)}`,
+      hour,
+      minute,
+      hhmm: `${pad2(hour)}:${pad2(minute)}`,
+      dayOfYear,
+    };
+  }
+}
 
 const DEFAULT_REMINDERS: DhikrReminderConfig[] = [
   {
@@ -1192,13 +1247,14 @@ export default function TasbihPage() {
   const {
     now,
     lang,
+    city,
+    hijri,
     schedule,
     tasbihTotalToday,
     tasbihTarget,
     activeLitanyId,
     setActiveLitany,
     incrementTasbih,
-    resetTasbihToday,
     sunnahChecks,
     toggleSunnah,
     qazaUmriRemaining,
@@ -1209,116 +1265,137 @@ export default function TasbihPage() {
   const ui = TASBIH_UI[lang] || TASBIH_UI.en;
   const preferUrdu = lang === "ur" || lang === "fa";
 
+  const cityClock = useMemo(() => getCityClockParts(now, city.tz || "UTC"), [now, city.tz]);
+
   const [activeTab, setActiveTab] = useState<ActiveTabId>("counter");
 
-  // Persisted states
-  const [customLitanies, setCustomLitanies] = useState<ExtendedLitany[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem(STORAGE_CUSTOM_LITANIES);
-      return raw ? (JSON.parse(raw) as ExtendedLitany[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [savedSessions, setSavedSessions] = useState<SavedTasbihSession[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem(STORAGE_SAVED_SESSIONS);
-      return raw ? (JSON.parse(raw) as SavedTasbihSession[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [reminders, setReminders] = useState<DhikrReminderConfig[]>(() => {
-    if (typeof window === "undefined") return DEFAULT_REMINDERS;
-    try {
-      const raw = localStorage.getItem(STORAGE_REMINDERS);
-      return raw ? (JSON.parse(raw) as DhikrReminderConfig[]) : DEFAULT_REMINDERS;
-    } catch {
-      return DEFAULT_REMINDERS;
-    }
-  });
-
-  const [checklistItems, setChecklistItems] = useState<CustomChecklistItem[]>(() => {
-    if (typeof window === "undefined") return DEFAULT_CHECKLIST_ITEMS;
-    try {
-      const raw = localStorage.getItem(STORAGE_CHECKLIST_ITEMS);
-      return raw ? (JSON.parse(raw) as CustomChecklistItem[]) : DEFAULT_CHECKLIST_ITEMS;
-    } catch {
-      return DEFAULT_CHECKLIST_ITEMS;
-    }
-  });
-
-  const [learnedDuaIds, setLearnedDuaIds] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem(STORAGE_LEARNED_DUAS);
-      return raw ? (JSON.parse(raw) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
-
-  const [favoriteDuaIds, setFavoriteDuaIds] = useState<string[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem(STORAGE_FAVORITE_DUAS);
-      return raw ? (JSON.parse(raw) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  // SSR-safe persisted states (hydrated once after mount to avoid hydration mismatches)
+  const [storageHydrated, setStorageHydrated] = useState<boolean>(false);
+  const [customLitanies, setCustomLitanies] = useState<ExtendedLitany[]>([]);
+  const [savedSessions, setSavedSessions] = useState<SavedTasbihSession[]>([]);
+  const [reminders, setReminders] = useState<DhikrReminderConfig[]>(DEFAULT_REMINDERS);
+  const [checklistItems, setChecklistItems] = useState<CustomChecklistItem[]>(
+    DEFAULT_CHECKLIST_ITEMS
+  );
+  const [learnedDuaIds, setLearnedDuaIds] = useState<string[]>([]);
+  const [favoriteDuaIds, setFavoriteDuaIds] = useState<string[]>([]);
+  const [litanySessionCounts, setLitanySessionCounts] = useState<Record<string, number>>({});
 
   useEffect(() => {
+    Promise.resolve().then(() => {
+      try {
+        const rawLit = localStorage.getItem(STORAGE_CUSTOM_LITANIES);
+        if (rawLit) setCustomLitanies(JSON.parse(rawLit) as ExtendedLitany[]);
+      } catch {
+        // ignore corrupted storage
+      }
+      try {
+        const rawSess = localStorage.getItem(STORAGE_SAVED_SESSIONS);
+        if (rawSess) setSavedSessions(JSON.parse(rawSess) as SavedTasbihSession[]);
+      } catch {
+        // ignore
+      }
+      try {
+        const rawRem = localStorage.getItem(STORAGE_REMINDERS);
+        if (rawRem) setReminders(JSON.parse(rawRem) as DhikrReminderConfig[]);
+      } catch {
+        // ignore
+      }
+      try {
+        const rawChk = localStorage.getItem(STORAGE_CHECKLIST_ITEMS);
+        if (rawChk) setChecklistItems(JSON.parse(rawChk) as CustomChecklistItem[]);
+      } catch {
+        // ignore
+      }
+      try {
+        const rawLearned = localStorage.getItem(STORAGE_LEARNED_DUAS);
+        if (rawLearned) setLearnedDuaIds(JSON.parse(rawLearned) as string[]);
+      } catch {
+        // ignore
+      }
+      try {
+        const rawFav = localStorage.getItem(STORAGE_FAVORITE_DUAS);
+        if (rawFav) setFavoriteDuaIds(JSON.parse(rawFav) as string[]);
+      } catch {
+        // ignore
+      }
+      try {
+        const rawCounts = localStorage.getItem(STORAGE_LITANY_COUNTS);
+        if (rawCounts) {
+          const parsed = JSON.parse(rawCounts) as Record<string, number>;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            setLitanySessionCounts(parsed);
+          }
+        }
+      } catch {
+        // ignore
+      }
+      setStorageHydrated(true);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_CUSTOM_LITANIES, JSON.stringify(customLitanies));
     } catch {
       // ignore storage quota errors
     }
-  }, [customLitanies]);
+  }, [customLitanies, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_SAVED_SESSIONS, JSON.stringify(savedSessions));
     } catch {
       // ignore
     }
-  }, [savedSessions]);
+  }, [savedSessions, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_REMINDERS, JSON.stringify(reminders));
     } catch {
       // ignore
     }
-  }, [reminders]);
+  }, [reminders, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_CHECKLIST_ITEMS, JSON.stringify(checklistItems));
     } catch {
       // ignore
     }
-  }, [checklistItems]);
+  }, [checklistItems, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_LEARNED_DUAS, JSON.stringify(learnedDuaIds));
     } catch {
       // ignore
     }
-  }, [learnedDuaIds]);
+  }, [learnedDuaIds, storageHydrated]);
 
   useEffect(() => {
+    if (!storageHydrated) return;
     try {
       localStorage.setItem(STORAGE_FAVORITE_DUAS, JSON.stringify(favoriteDuaIds));
     } catch {
       // ignore
     }
-  }, [favoriteDuaIds]);
+  }, [favoriteDuaIds, storageHydrated]);
+
+  useEffect(() => {
+    if (!storageHydrated) return;
+    try {
+      localStorage.setItem(STORAGE_LITANY_COUNTS, JSON.stringify(litanySessionCounts));
+    } catch {
+      // ignore
+    }
+  }, [litanySessionCounts, storageHydrated]);
 
   const [adHocDuaLitany, setAdHocDuaLitany] = useState<ExtendedLitany | null>(null);
 
@@ -1334,6 +1411,8 @@ export default function TasbihPage() {
     () => allLitanies.find((l) => l.id === activeLitanyId) || allLitanies[0],
     [allLitanies, activeLitanyId]
   );
+
+  const currentLitanyCount = litanySessionCounts[activeLitany.id] ?? 0;
 
   // Counter UI states
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -1367,6 +1446,9 @@ export default function TasbihPage() {
     "Morning" | "Salah" | "Evening" | "Sunnah"
   >("Sunnah");
   const [qazaYears, setQazaYears] = useState<string>("");
+  const [qazaHaydDaysPerMonth, setQazaHaydDaysPerMonth] = useState<string>("0");
+  const [confirmOverwriteQaza, setConfirmOverwriteQaza] = useState<boolean>(false);
+  const [lastQazaSnapshot, setLastQazaSnapshot] = useState<typeof qazaUmriRemaining | null>(null);
 
   // Today's Dua Learning state
   const [duaDayOffset, setDuaDayOffset] = useState<number>(0);
@@ -1380,30 +1462,67 @@ export default function TasbihPage() {
   >("All");
   const [copiedDuaId, setCopiedDuaId] = useState<string | null>(null);
 
+  // Reusable refs for Web Audio & timers (cleared on unmount)
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
   const showToast = useCallback((msg: string) => {
     setToastBanner(msg);
-    setTimeout(() => setToastBanner(null), 2600);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToastBanner(null), 2600);
   }, []);
 
   const playSoftBeadTone = useCallback(
     (isMilestone: boolean) => {
       if (!soundEnabled || typeof window === "undefined") return;
       try {
-        const ctx = new (window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(isMilestone ? 660 : 432, ctx.currentTime);
-        gain.gain.setValueAtTime(isMilestone ? 0.065 : 0.024, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(
-          0.0001,
-          ctx.currentTime + (isMilestone ? 0.42 : 0.085)
-        );
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + (isMilestone ? 0.42 : 0.085));
+        const AudioCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+          audioCtxRef.current = new AudioCtor();
+        }
+        const ctx = audioCtxRef.current;
+        const scheduleTone = () => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(isMilestone ? 660 : 432, ctx.currentTime);
+          gain.gain.setValueAtTime(isMilestone ? 0.065 : 0.024, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(
+            0.0001,
+            ctx.currentTime + (isMilestone ? 0.42 : 0.085)
+          );
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + (isMilestone ? 0.42 : 0.085));
+        };
+        if (ctx.state === "suspended") {
+          ctx.resume().then(scheduleTone).catch(() => {});
+        } else {
+          scheduleTone();
+        }
       } catch {
         // ignore audio context restrictions
       }
@@ -1411,12 +1530,11 @@ export default function TasbihPage() {
     [soundEnabled]
   );
 
-  // Monitor Dhikr Reminders every minute against `now`
+  // Monitor Dhikr Reminders every minute against city-local clock
   useEffect(() => {
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const currentHm = `${hh}:${mm}`;
-    const todayKey = now.toISOString().slice(0, 10);
+    if (!storageHydrated) return;
+    const currentHm = cityClock.hhmm;
+    const todayKey = cityClock.dateKey;
 
     const due = reminders.find(
       (r) => r.enabled && r.time24h === currentHm && r.lastTriggeredDate !== todayKey
@@ -1441,12 +1559,20 @@ export default function TasbihPage() {
         }
       }
     });
-  }, [now, reminders, playSoftBeadTone, showToast, ui.reminders]);
+  }, [cityClock, reminders, playSoftBeadTone, showToast, storageHydrated, ui.reminders]);
 
   const handleBeadIncrement = (step = 1) => {
-    const next = tasbihTotalToday + step;
+    const nextLitany = currentLitanyCount + step;
     const isMilestone =
-      next === 33 || next === 66 || next === 99 || next === 100 || next === tasbihTarget;
+      nextLitany === 33 ||
+      nextLitany === 66 ||
+      nextLitany === 99 ||
+      nextLitany === 100 ||
+      nextLitany === tasbihTarget;
+    setLitanySessionCounts((prev) => ({
+      ...prev,
+      [activeLitany.id]: (prev[activeLitany.id] ?? 0) + step,
+    }));
     incrementTasbih(step);
     playSoftBeadTone(isMilestone);
     if (typeof navigator !== "undefined" && "vibrate" in navigator) {
@@ -1458,24 +1584,36 @@ export default function TasbihPage() {
     }
   };
 
+  const handleResetActiveLitanyCount = () => {
+    setLitanySessionCounts((prev) => ({
+      ...prev,
+      [activeLitany.id]: 0,
+    }));
+  };
+
   const handleSaveCurrentSession = (e: React.FormEvent) => {
     e.preventDefault();
-    if (tasbihTotalToday <= 0) return;
+    if (currentLitanyCount <= 0) return;
     const localizedNextPrayer = localizePrayerName(lang, schedule.nextPrayer.label);
     const entry: SavedTasbihSession = {
       id: `sess-${Date.now()}`,
       litanyId: activeLitany.id,
       litanyName: activeLitany.name,
       arabic: activeLitany.arabic,
-      count: tasbihTotalToday,
+      count: currentLitanyCount,
       target: tasbihTarget,
       note: sessionNote.trim() || localizedNextPrayer,
       savedAtIso: new Date().toISOString(),
     };
     setSavedSessions((prev) => [entry, ...prev]);
+    // Move unsaved beads cleanly into saved history so lifetime totals are never double-counted
+    setLitanySessionCounts((prev) => ({
+      ...prev,
+      [activeLitany.id]: 0,
+    }));
     setSessionNote("");
     setShowSaveDrawer(false);
-    showToast(`${tp(lang, "Saved")}: ${activeLitany.name} (${tasbihTotalToday})`);
+    showToast(`${tp(lang, "Saved")}: ${activeLitany.name} (${currentLitanyCount})`);
   };
 
   const handleSaveCustomDhikr = (e: React.FormEvent) => {
@@ -1564,18 +1702,15 @@ export default function TasbihPage() {
   };
 
   const todaysDua = useMemo(() => {
-    const dayOfYear = Math.floor(
-      (now.getTime() - new Date(now.getFullYear(), 0, 0).getTime()) / 86400000
-    );
     const total = DAILY_DUAS_LIBRARY.length;
-    const idx = (((dayOfYear + duaDayOffset) % total) + total) % total;
+    const idx = (((cityClock.dayOfYear + duaDayOffset) % total) + total) % total;
     return DAILY_DUAS_LIBRARY[idx];
-  }, [now, duaDayOffset]);
+  }, [cityClock.dayOfYear, duaDayOffset]);
 
   const currentWaqt = schedule.currentWaqt;
   const contextSuggestedDuas = useMemo(() => {
-    const isFriday = now.getDay() === 5;
-    const hr = now.getHours();
+    const isFriday = hijri.isFriday;
+    const hr = cityClock.hour;
 
     let targetTag: SuggestedWaqtTag = "anytime";
     if (currentWaqt === "fajr" || (hr >= 4 && hr < 9)) targetTag = "fajr";
@@ -1590,7 +1725,7 @@ export default function TasbihPage() {
         d.suggestedWaqt.includes(targetTag) ||
         (isFriday && d.suggestedWaqt.includes("jumuah"))
     ).slice(0, 3);
-  }, [currentWaqt, now]);
+  }, [currentWaqt, cityClock.hour, hijri.isFriday]);
 
   const filteredDuas = useMemo(() => {
     const q = duaSearchQuery.trim().toLowerCase();
@@ -1662,7 +1797,8 @@ export default function TasbihPage() {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedDuaId(dua.id);
-      setTimeout(() => setCopiedDuaId(null), 2000);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedDuaId(null), 2000);
     } catch {
       showToast(ui.copied);
     }
@@ -1696,10 +1832,14 @@ export default function TasbihPage() {
     [checklistItems, checklistCategoryFilter]
   );
 
-  const lifetimeBeadsCount = useMemo(
-    () => savedSessions.reduce((acc, s) => acc + s.count, 0) + tasbihTotalToday,
-    [savedSessions, tasbihTotalToday]
-  );
+  const lifetimeBeadsCount = useMemo(() => {
+    const savedTotal = savedSessions.reduce((acc, s) => acc + s.count, 0);
+    const unsavedActiveTotal = Object.values(litanySessionCounts).reduce(
+      (acc, count) => acc + count,
+      0
+    );
+    return savedTotal + unsavedActiveTotal;
+  }, [savedSessions, litanySessionCounts]);
 
   const activeLitanyUrdu = resolveUrduTranslation(activeLitany);
   const todaysDuaUrdu = resolveUrduTranslation(todaysDua);
@@ -1958,7 +2098,7 @@ export default function TasbihPage() {
                 const stroke = 8;
                 const r = (size - stroke * 3) / 2;
                 const circ = 2 * Math.PI * r;
-                const pct = Math.min(1, tasbihTotalToday / Math.max(1, tasbihTarget));
+                const pct = Math.min(1, currentLitanyCount / Math.max(1, tasbihTarget));
                 const angleRad = pct * 2 * Math.PI - Math.PI / 2;
                 const beadX = size / 2 + r * Math.cos(angleRad);
                 const beadY = size / 2 + r * Math.sin(angleRad);
@@ -2018,7 +2158,7 @@ export default function TasbihPage() {
                           className="text-4xl sm:text-6xl font-bold tracking-tight tabular-nums"
                           style={{ color: "var(--text-primary)" }}
                         >
-                          {tasbihTotalToday}
+                          {currentLitanyCount}
                         </span>
                         <span
                           className="text-xs sm:text-sm font-medium tabular-nums"
@@ -2135,7 +2275,7 @@ export default function TasbihPage() {
 
                 <button
                   type="button"
-                  onClick={resetTasbihToday}
+                  onClick={handleResetActiveLitanyCount}
                   className="px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition hover:brightness-105"
                   style={{
                     borderColor: "var(--border-hairline)",
@@ -2166,7 +2306,7 @@ export default function TasbihPage() {
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold">
-                          {ui.saveSession} ({tasbihTotalToday}/{tasbihTarget})
+                          {ui.saveSession} ({currentLitanyCount}/{tasbihTarget})
                         </span>
                         <button
                           type="button"
@@ -2449,7 +2589,7 @@ export default function TasbihPage() {
                     {ui.lifetimeTotal}: {lifetimeBeadsCount.toLocaleString()} {ui.beadsUnit}
                   </p>
                 </div>
-                {!showSaveDrawer && tasbihTotalToday > 0 && (
+                {!showSaveDrawer && currentLitanyCount > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowSaveDrawer(true)}
@@ -2467,7 +2607,7 @@ export default function TasbihPage() {
                 </p>
               ) : (
                 <div
-                  className="divide-y max-h-64 overflow-y-auto pr-1"
+                  className="divide-y max-h-64 overflow-y-auto pe-1"
                   style={{ borderColor: "var(--border-hairline)" }}
                 >
                   {savedSessions.map((sess) => (
@@ -2823,7 +2963,7 @@ export default function TasbihPage() {
                 </span>
               </div>
               <div
-                className="divide-y max-h-80 overflow-y-auto pr-1"
+                className="divide-y max-h-80 overflow-y-auto pe-1"
                 style={{ borderColor: "var(--border-hairline)" }}
               >
                 {DAILY_DUAS_LIBRARY.map((d, idx) => {
@@ -2834,10 +2974,7 @@ export default function TasbihPage() {
                       key={d.id}
                       type="button"
                       onClick={() => {
-                        const dayOfYear = Math.floor(
-                          (now.getTime() - new Date(now.getFullYear(), 0, 0).getTime()) / 86400000
-                        );
-                        setDuaDayOffset(idx - (dayOfYear % DAILY_DUAS_LIBRARY.length));
+                        setDuaDayOffset(idx - (cityClock.dayOfYear % DAILY_DUAS_LIBRARY.length));
                       }}
                       className="w-full text-start py-2.5 px-2 rounded-lg text-xs flex items-center justify-between gap-2 cursor-pointer transition"
                       style={{
@@ -3341,81 +3478,208 @@ export default function TasbihPage() {
 
             {/* Qaza-e-Umri Prayer Ledger */}
             <div className="bento-card p-5 sm:p-6 space-y-3.5">
-              <div>
-                <h3 className="text-base font-bold">{ui.qazaTitle}</h3>
-                <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
-                  {ui.qazaSubtitle}
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-bold">{ui.qazaTitle}</h3>
+                  <p className="text-xs mt-0.5" style={{ color: "var(--text-muted)" }}>
+                    {ui.qazaSubtitle}
+                  </p>
+                </div>
+                {lastQazaSnapshot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQazaUmri(lastQazaSnapshot);
+                      setLastQazaSnapshot(null);
+                      showToast("Restored previous Qaza-e-Umri ledger.");
+                    }}
+                    className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    style={{
+                      borderColor: "var(--border-hairline)",
+                      color: "var(--accent-gold)",
+                    }}
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Undo</span>
+                  </button>
+                )}
               </div>
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const years = Math.max(0, Math.min(80, parseFloat(qazaYears) || 0));
-                  const n = Math.round(years * 365);
-                  setQazaUmri({ fajr: n, dhuhr: n, asr: n, maghrib: n, isha: n, witr: n });
+                  const parsedYears = parseFloat(qazaYears);
+                  if (!Number.isFinite(parsedYears) || parsedYears <= 0) {
+                    showToast("Enter a valid number of years greater than 0.");
+                    return;
+                  }
+                  const years = Math.min(80, parsedYears);
+                  const haydDays = Math.max(
+                    0,
+                    Math.min(10, parseFloat(qazaHaydDaysPerMonth) || 0)
+                  );
+                  const netDays = Math.max(
+                    0,
+                    Math.round(years * 365 - years * 12 * haydDays)
+                  );
+                  const hasExisting = Object.values(qazaUmriRemaining).some((v) => v > 0);
+                  if (hasExisting && !confirmOverwriteQaza) {
+                    setConfirmOverwriteQaza(true);
+                    return;
+                  }
+                  setLastQazaSnapshot({ ...qazaUmriRemaining });
+                  setQazaUmri({
+                    fajr: netDays,
+                    dhuhr: netDays,
+                    asr: netDays,
+                    maghrib: netDays,
+                    isha: netDays,
+                    witr: netDays,
+                  });
                   setQazaYears("");
+                  setConfirmOverwriteQaza(false);
+                  showToast(
+                    `Qaza-e-Umri set to ${netDays.toLocaleString()} prayers each${
+                      haydDays > 0 ? ` (after ${haydDays}d/mo Hayd exemption)` : ""
+                    }.`
+                  );
                 }}
-                className="flex items-center gap-2"
+                className="space-y-2"
               >
-                <input
-                  type="number"
-                  min={0}
-                  max={80}
-                  step="0.5"
-                  value={qazaYears}
-                  onChange={(e) => setQazaYears(e.target.value)}
-                  placeholder={ui.qazaYearsPlaceholder}
-                  className="flex-1 px-3 py-2 rounded-xl border text-xs bg-transparent focus:outline-none"
-                  style={{ borderColor: "var(--border-hairline)" }}
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--gold-soft)",
-                    borderColor: "var(--border-hairline)",
-                    color: "var(--accent-gold)",
-                  }}
-                >
-                  {ui.setLedger}
-                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={80}
+                    step="0.5"
+                    value={qazaYears}
+                    onChange={(e) => {
+                      setQazaYears(e.target.value);
+                      setConfirmOverwriteQaza(false);
+                    }}
+                    placeholder={ui.qazaYearsPlaceholder}
+                    className="flex-1 px-3 py-2 rounded-xl border text-xs bg-transparent focus:outline-none"
+                    style={{ borderColor: "var(--border-hairline)" }}
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: confirmOverwriteQaza
+                        ? "rgba(239, 68, 68, 0.14)"
+                        : "var(--gold-soft)",
+                      borderColor: confirmOverwriteQaza ? "#EF4444" : "var(--border-hairline)",
+                      color: confirmOverwriteQaza ? "#EF4444" : "var(--accent-gold)",
+                    }}
+                  >
+                    {confirmOverwriteQaza ? "Confirm Overwrite" : ui.setLedger}
+                  </button>
+                </div>
+
+                {/* Sisters' Optional Hanafi Hayd/Nifas Exemption (Bahar-e-Shariat, Part 4) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <label
+                    htmlFor="qaza-hayd-days"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Sisters&apos; Hayd exemption (days/month, 0–10 · Hanafi Fiqh):
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      id="qaza-hayd-days"
+                      type="number"
+                      min={0}
+                      max={10}
+                      step="0.5"
+                      value={qazaHaydDaysPerMonth}
+                      onChange={(e) => {
+                        setQazaHaydDaysPerMonth(e.target.value);
+                        setConfirmOverwriteQaza(false);
+                      }}
+                      className="w-16 px-2 py-1 rounded-lg border text-xs tabular-nums bg-transparent focus:outline-none"
+                      style={{ borderColor: "var(--border-hairline)" }}
+                    />
+                    <span style={{ color: "var(--text-muted)" }}>d/mo</span>
+                  </div>
+                </div>
+
+                {confirmOverwriteQaza && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl border text-[11px]" style={{ borderColor: "#EF4444", backgroundColor: "rgba(239, 68, 68, 0.08)", color: "#EF4444" }}>
+                    <span>Existing Qaza counts will be replaced. Click Confirm Overwrite to proceed.</span>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmOverwriteQaza(false)}
+                      className="underline font-semibold cursor-pointer shrink-0"
+                    >
+                      {tp(lang, "Cancel")}
+                    </button>
+                  </div>
+                )}
               </form>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {(["fajr", "dhuhr", "asr", "maghrib", "isha", "witr"] as const).map((p) => (
-                  <div
-                    key={p}
-                    className="p-2.5 rounded-xl border flex items-center justify-between gap-1.5"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-hairline)",
-                    }}
-                  >
-                    <div className="min-w-0">
-                      <div
-                        className="text-[11px] font-medium truncate"
-                        style={{ color: "var(--text-muted)" }}
-                      >
-                        {localizePrayerName(lang, p)}
-                      </div>
-                      <div className="text-sm font-bold tabular-nums">
-                        {qazaUmriRemaining[p as PrayerName | "witr"]}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => decrementQazaUmri(p as PrayerName | "witr")}
-                      className="px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer"
+                {(["fajr", "dhuhr", "asr", "maghrib", "isha", "witr"] as const).map((p) => {
+                  const key = p as PrayerName | "witr";
+                  const currentCount = qazaUmriRemaining[key];
+                  return (
+                    <div
+                      key={p}
+                      className="p-2.5 rounded-xl border flex items-center justify-between gap-1.5"
                       style={{
+                        backgroundColor: "var(--bg-elevated)",
                         borderColor: "var(--border-hairline)",
-                        color: "var(--accent-primary)",
                       }}
                     >
-                      -1
-                    </button>
-                  </div>
-                ))}
+                      <div className="min-w-0">
+                        <div
+                          className="text-[11px] font-medium truncate"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {localizePrayerName(lang, p)}
+                        </div>
+                        <div className="text-sm font-bold tabular-nums">
+                          {currentCount}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={currentCount <= 0}
+                          onClick={() => {
+                            setLastQazaSnapshot({ ...qazaUmriRemaining });
+                            decrementQazaUmri(key);
+                          }}
+                          className="px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer disabled:opacity-35"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            color: "var(--accent-primary)",
+                          }}
+                          aria-label={`Decrement ${p} Qaza`}
+                        >
+                          -1
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLastQazaSnapshot({ ...qazaUmriRemaining });
+                            setQazaUmri({
+                              ...qazaUmriRemaining,
+                              [key]: currentCount + 1,
+                            });
+                          }}
+                          className="px-2 py-1 rounded-lg border text-[11px] font-bold tabular-nums cursor-pointer"
+                          style={{
+                            borderColor: "var(--border-hairline)",
+                            color: "var(--text-muted)",
+                          }}
+                          aria-label={`Increment ${p} Qaza`}
+                        >
+                          +1
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </aside>
@@ -3585,7 +3849,7 @@ export default function TasbihPage() {
             </h3>
 
             <div
-              className="divide-y max-h-[540px] overflow-y-auto pr-1"
+              className="divide-y max-h-[540px] overflow-y-auto pe-1"
               style={{ borderColor: "var(--border-hairline)" }}
             >
               {allLitanies.map((lit) => {

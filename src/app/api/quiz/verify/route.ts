@@ -1,15 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { QUIZ_BANK, TIER_REWARDS } from "@/data/quiz";
+import { checkRateLimit, toErrorResponse } from "@/lib/backend-server";
 
 const VerifySchema = z.object({
-  questionId: z.string().min(1),
-  selectedIdx: z.number().int().min(0).max(3),
-  tierIdx: z.number().int().min(0).max(14),
+  questionId: z.string().min(1).max(64),
+  selectedIdx: z.number().int().min(0).max(3).optional(),
+  selectedOptionText: z.string().min(1).max(300).optional(),
 });
 
 export async function POST(req: Request) {
   try {
+    checkRateLimit(req, "quiz_verify", 120, 60_000);
     const body = await req.json();
     const parsed = VerifySchema.safeParse(body);
     if (!parsed.success) {
@@ -19,15 +21,25 @@ export async function POST(req: Request) {
     if (!q) {
       return NextResponse.json({ error: "Question not found" }, { status: 404 });
     }
-    const correct = q.correctIdx === parsed.data.selectedIdx;
+
+    // Verify by canonical option text when provided (immune to client-side shuffling),
+    // falling back to unshuffled index only when text is omitted.
+    const canonicalAnswer = q.options[q.correctIdx];
+    const correct = parsed.data.selectedOptionText
+      ? parsed.data.selectedOptionText.trim() === canonicalAnswer.trim()
+      : parsed.data.selectedIdx === q.correctIdx;
+
+    // Derive tier strictly from the server-side question definition, never client input
+    const canonicalTierIdx = Math.max(0, Math.min(TIER_REWARDS.length - 1, q.tier - 1));
     return NextResponse.json({
       correct,
       correctIdx: q.correctIdx,
-      xpAwarded: correct ? TIER_REWARDS[parsed.data.tierIdx] : 0,
+      correctAnswerText: canonicalAnswer,
+      xpAwarded: correct ? TIER_REWARDS[canonicalTierIdx] : 0,
       proofExplanation: q.proofExplanation,
       proofLink: q.proofLink,
     });
-  } catch {
-    return NextResponse.json({ error: "Malformed JSON" }, { status: 400 });
+  } catch (err) {
+    return toErrorResponse(err);
   }
 }

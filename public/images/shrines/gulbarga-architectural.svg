@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 675" role="img" aria-label="Architectural illustration of Rauza-e-Buzurg Khwaja Banda Nawaz, Gulbarga">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#12142B"/>
+      <stop offset="55%" stop-color="#282357"/>
+      <stop offset="100%" stop-color="#53346D"/>
+    </linearGradient>
+    <linearGradient id="deccan" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7F1E3"/>
+      <stop offset="100%" stop-color="#D7CBB5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="675" fill="url(#sky)"/>
+  <circle cx="280" cy="140" r="68" fill="#F9B091" opacity="0.16"/>
+  <circle cx="280" cy="140" r="30" fill="#FEF3C7" opacity="0.88"/>
+  <!-- Bahmani Deccan Double-Tiered Sanctuary -->
+  <rect x="260" y="340" width="680" height="185" rx="6" fill="url(#deccan)"/>
+  <rect x="330" y="295" width="540" height="45" fill="#ECE2CE"/>
+  <!-- Grand Hemispherical Bahmani Dome -->
+  <path d="M435 295 C435 165 510 125 600 120 C690 125 765 165 765 295 Z" fill="#FAF6EE"/>
+  <line x1="600" y1="82" x2="600" y2="122" stroke="#F59E0B" stroke-width="5"/>
+  <circle cx="600" cy="92" r="8" fill="#FBBF24"/>
+  <!-- Corner Guldastas (Deccan Finials) -->
+  <rect x="262" y="295" width="24" height="45" fill="#E5D9C3"/>
+  <circle cx="274" cy="289" r="10" fill="#F59E0B"/>
+  <rect x="914" y="295" width="24" height="45" fill="#E5D9C3"/>
+  <circle cx="926" cy="289" r="10" fill="#F59E0B"/>
+  <!-- Pointed Deccan Arches -->
+  <path d="M525 525 L525 405 Q600 345 675 405 L675 525 Z" fill="#1F1942"/>
+  <path d="M325 525 L325 430 Q375 385 425 430 L425 525 Z" fill="#2C2559"/>
+  <path d="M775 525 L775 430 Q825 385 875 430 L875 525 Z" fill="#2C2559"/>
+  <rect x="0" y="525" width="1200" height="150" fill="#171333"/>
+  <text x="600" y="618" text-anchor="middle" fill="#FDE68A" font-family="Georgia, serif" font-size="27" letter-spacing="2">RAUZA-E-BUZURG • GULBARGA SHARIF (ARCHITECTURAL ARTWORK)</text>
+</svg>

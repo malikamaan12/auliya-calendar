@@ -396,7 +396,7 @@ export function KbcStudioBeams({ mood }: { mood: StageMood }) {
           transformOrigin: "20% 0%",
           background: `conic-gradient(from 155deg at 20% 0%, transparent 0deg, ${beamColor} 22deg, transparent 46deg)`,
         }}
-        className="absolute -top-10 -left-16 w-[130%] h-[130%]"
+        className="absolute -top-10 -start-16 w-[130%] h-[130%]"
       />
 
       <motion.div
@@ -413,14 +413,14 @@ export function KbcStudioBeams({ mood }: { mood: StageMood }) {
           transformOrigin: "80% 0%",
           background: `conic-gradient(from 160deg at 80% 0%, transparent 0deg, ${secondaryBeam} 24deg, transparent 48deg)`,
         }}
-        className="absolute -top-10 -right-16 w-[130%] h-[130%]"
+        className="absolute -top-10 -end-16 w-[130%] h-[130%]"
       />
 
       <motion.svg
         animate={{ rotate: 360 }}
         transition={{ duration: 95, repeat: Infinity, ease: "linear" }}
         viewBox="0 0 200 200"
-        className="absolute -right-20 -bottom-20 w-72 h-72 opacity-[0.04]"
+        className="absolute -end-20 -bottom-20 w-72 h-72 opacity-[0.04]"
       >
         <rect
           x="45"
@@ -474,7 +474,7 @@ export interface FloatingToastItem {
 
 export function FloatingXpBursts({ items }: { items: FloatingToastItem[] }) {
   return (
-    <div className="pointer-events-none fixed top-24 right-6 z-50 flex flex-col items-end gap-2">
+    <div className="pointer-events-none fixed top-24 end-6 z-50 flex flex-col items-end gap-2">
       <AnimatePresence>
         {items.map((item) => {
           const colors =

@@ -35,7 +35,7 @@ import {
   ShieldCheck,
   BookOpen,
 } from "lucide-react";
-import { useApp } from "@/lib/store";
+import { useApp, useLiveClock } from "@/lib/store";
 import {
   formatLocalizedHijriMonth,
   LangCode,
@@ -48,6 +48,7 @@ import {
   computeHanafiSchedule,
   formatCountdown,
   formatTime,
+  HANAFI_JUMUAH_RAKAT_GUIDE,
   HANAFI_RAKAT_GUIDE,
   PrayerName,
   RakatUnit,
@@ -1318,6 +1319,11 @@ function localizeRakatUnit(u: RakatUnit, ui: PrayerUiStrings): { shortLabel: str
   };
 }
 
+function PrayerLiveCountdown({ target }: { target: Date }) {
+  const liveNow = useLiveClock();
+  return <span data-live-clock="true">{formatCountdown(target, liveNow)}</span>;
+}
+
 export default function PrayerPage() {
   const {
     lang,
@@ -1376,6 +1382,8 @@ export default function PrayerPage() {
   const [showCalibrationModal, setShowCalibrationModal] = useState<boolean>(false);
   const [figure8Step, setFigure8Step] = useState<number>(0);
   const lastVibratedAlignedRef = useRef<boolean>(false);
+  const chimeCtxRef = useRef<AudioContext | null>(null);
+  const chimeTimerRef = useRef<number | null>(null);
 
   // Expandable Jamaat & Azan customization per prayer
   const [expandedPrayer, setExpandedPrayer] = useState<PrayerName | null>(null);
@@ -1389,6 +1397,15 @@ export default function PrayerPage() {
     Promise.resolve().then(() =>
       setNotifPerm(typeof Notification === "undefined" ? "unsupported" : Notification.permission)
     );
+    return () => {
+      if (chimeTimerRef.current !== null) {
+        window.clearTimeout(chimeTimerRef.current);
+      }
+      if (chimeCtxRef.current) {
+        chimeCtxRef.current.close().catch(() => {});
+        chimeCtxRef.current = null;
+      }
+    };
   }, []);
 
   // All 400+ IANA World Timezones
@@ -1518,38 +1535,53 @@ export default function PrayerPage() {
     }
   }, [isQiblaAligned]);
 
-  // Hardware Magnetometer / DeviceOrientation listener
+  // Hardware Magnetometer / DeviceOrientation listener (Android absolute-priority + screen orientation compensated)
   useEffect(() => {
     if (!sensorActive || typeof window === "undefined") return;
+    let hasAbsoluteEvent = false;
 
-    const handleOrientation = (event: DeviceOrientationEvent) => {
+    const processEvent = (event: DeviceOrientationEvent, isAbsoluteSource: boolean) => {
+      if (isAbsoluteSource) {
+        hasAbsoluteEvent = true;
+      } else if (hasAbsoluteEvent && !event.absolute) {
+        // Ignore relative orientation events once Android delivers true absolute heading
+        return;
+      }
+
       const webkitHeading = (event as unknown as { webkitCompassHeading?: number }).webkitCompassHeading;
       let heading: number | null = null;
 
-      if (typeof webkitHeading === "number" && !Number.isNaN(webkitHeading)) {
+      if (typeof webkitHeading === "number" && Number.isFinite(webkitHeading)) {
         heading = webkitHeading;
-      } else if (typeof event.alpha === "number" && !Number.isNaN(event.alpha)) {
-        heading = (360 - event.alpha) % 360;
+      } else if (typeof event.alpha === "number" && Number.isFinite(event.alpha)) {
+        const screenAngle =
+          typeof window.screen?.orientation?.angle === "number"
+            ? window.screen.orientation.angle
+            : 0;
+        heading = (360 - event.alpha + screenAngle) % 360;
       }
 
       if (heading !== null) {
-        setSensorHeading(Number(heading.toFixed(1)));
+        setSensorHeading(Number(((heading + 360) % 360).toFixed(1)));
       }
-      if (typeof event.beta === "number") {
+      if (typeof event.beta === "number" && Number.isFinite(event.beta)) {
         setTiltBeta(Number(Math.max(-45, Math.min(45, event.beta)).toFixed(1)));
       }
-      if (typeof event.gamma === "number") {
+      if (typeof event.gamma === "number" && Number.isFinite(event.gamma)) {
         setTiltGamma(Number(Math.max(-45, Math.min(45, event.gamma)).toFixed(1)));
       }
     };
 
+    const onAbsolute = (e: Event) => processEvent(e as DeviceOrientationEvent, true);
+    const onRelative = (e: Event) => processEvent(e as DeviceOrientationEvent, false);
+
     const win = window as Window;
-    win.addEventListener("deviceorientationabsolute", handleOrientation as EventListener, true);
-    win.addEventListener("deviceorientation", handleOrientation as EventListener, true);
+    win.addEventListener("deviceorientationabsolute", onAbsolute, true);
+    win.addEventListener("deviceorientation", onRelative, true);
 
     return () => {
-      win.removeEventListener("deviceorientationabsolute", handleOrientation as EventListener, true);
-      win.removeEventListener("deviceorientation", handleOrientation as EventListener, true);
+      win.removeEventListener("deviceorientationabsolute", onAbsolute, true);
+      win.removeEventListener("deviceorientation", onRelative, true);
     };
   }, [sensorActive]);
 
@@ -1589,30 +1621,49 @@ export default function PrayerPage() {
   const playGentleChime = (label: string) => {
     setChimeBannerLabel(label);
     try {
-      const ctx = new (window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(528, ctx.currentTime);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.2);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 1.2);
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        if (!chimeCtxRef.current || chimeCtxRef.current.state === "closed") {
+          chimeCtxRef.current = new AudioCtx();
+        }
+        const ctx = chimeCtxRef.current;
+        const scheduleTone = () => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(528, ctx.currentTime);
+          gain.gain.setValueAtTime(0.08, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.2);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + 1.2);
+        };
+        if (ctx.state === "suspended") {
+          ctx.resume().then(scheduleTone).catch(() => {});
+        } else {
+          scheduleTone();
+        }
+      }
     } catch {
       // ignore audio context block
     }
-    setTimeout(() => setChimeBannerLabel(null), 2200);
+    if (chimeTimerRef.current !== null) {
+      window.clearTimeout(chimeTimerRef.current);
+    }
+    chimeTimerRef.current = window.setTimeout(() => {
+      setChimeBannerLabel(null);
+      chimeTimerRef.current = null;
+    }, 2200);
   };
 
   const runFigure8CalibrationStep = () => {
     setFigure8Step((prev) => {
-      const next = prev + 1;
-      if (next >= 3) {
+      const next = prev >= 3 ? 0 : prev + 1;
+      if (next === 3) {
         playGentleChime(ui.figure8Verified);
-        return 3;
       }
       return next;
     });
@@ -1624,16 +1675,17 @@ export default function PrayerPage() {
     const sunriseMs = schedule.sunrise.getTime();
     const maghribMs = schedule.rows[3].azanTime.getTime();
     const ishaMs = schedule.rows[4].azanTime.getTime();
-    const nowMs = now.getTime();
+    // Use selectedDate when scrubbing past/future days so the arc mirrors that day's equivalent hour
+    const refMs = dayOffset === 0 ? now.getTime() : selectedDate.getTime();
 
-    const isDaytime = nowMs >= sunriseMs && nowMs <= maghribMs;
+    const isDaytime = refMs >= sunriseMs && refMs <= maghribMs;
     let progress = 0;
-    if (nowMs <= fajrMs) {
+    if (refMs <= fajrMs) {
       progress = 0.04;
-    } else if (nowMs >= ishaMs) {
+    } else if (refMs >= ishaMs) {
       progress = 0.96;
     } else {
-      progress = (nowMs - fajrMs) / Math.max(1, ishaMs - fajrMs);
+      progress = (refMs - fajrMs) / Math.max(1, ishaMs - fajrMs);
     }
     const clamped = Math.max(0.03, Math.min(0.97, progress));
 
@@ -1643,7 +1695,7 @@ export default function PrayerPage() {
     const y = (1 - u) * (1 - u) * 118 + 2 * (1 - u) * u * 14 + u * u * 118;
 
     return { progress: clamped, x, y, isDaytime };
-  }, [schedule, now]);
+  }, [schedule, now, dayOffset, selectedDate]);
 
   const formatTemp = (tempC: number) => {
     if (useFahrenheit) {
@@ -1765,7 +1817,8 @@ export default function PrayerPage() {
                 {fmtTz(schedule.nextPrayer.jamaatTime)}
               </div>
               <div className="text-xs sm:text-sm font-semibold text-amber-300 tabular-nums">
-                {t(lang, "inTimePrefix")} {formatCountdown(schedule.nextPrayer.jamaatTime, now)}
+                {t(lang, "inTimePrefix")}{" "}
+                <PrayerLiveCountdown target={schedule.nextPrayer.jamaatTime} />
               </div>
             </div>
 
@@ -2557,7 +2610,7 @@ export default function PrayerPage() {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Figure-8 Motion Calibration */}
+                    {/* Physical Figure-8 Magnetometer Guidance */}
                     <div className="p-3.5 rounded-xl bg-[var(--bg-card)] border border-[var(--border-subtle)] space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold text-[var(--text-primary)]">{ui.figure8Title}</span>
@@ -2577,7 +2630,9 @@ export default function PrayerPage() {
                           <circle cx="100" cy="35" r="5" fill="#34D399" />
                         </svg>
                       </div>
-                      <p className="text-[11px] text-[var(--text-muted)]">{ui.figure8Desc}</p>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {ui.figure8Desc} (Physical device guide: moving your phone in a figure-8 lets your OS recalibrate the hardware magnetometer; tapping below simply tracks your 3 passes.)
+                      </p>
                       <button
                         type="button"
                         onClick={runFigure8CalibrationStep}
@@ -2896,7 +2951,10 @@ export default function PrayerPage() {
             const isNext = schedule.nextPrayer.name === p.name && dayOffset === 0;
             const loggedStatus = salahToday[p.name];
             const isExpanded = expandedPrayer === p.name;
-            const rakatGuide = HANAFI_RAKAT_GUIDE[p.name];
+            const rakatGuide =
+              schedule.isFriday && p.name === "dhuhr"
+                ? HANAFI_JUMUAH_RAKAT_GUIDE
+                : HANAFI_RAKAT_GUIDE[p.name];
             const prayerDisplayLabel = localizePrayerName(lang, p.label);
 
             return (
@@ -3079,82 +3137,133 @@ export default function PrayerPage() {
                           </div>
                         </div>
 
-                        <div className="p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                          <div>
-                            <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
-                              {ui.jamaatMode}
-                            </label>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => updatePrayerSetting(p.name, { mode: "offset" })}
-                                className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                                  cfg.mode === "offset"
-                                    ? "bg-[var(--accent-gold)] text-[#1D0E40]"
-                                    : "bg-[var(--bg-card)] text-[var(--text-muted)]"
-                                }`}
-                              >
-                                {ui.plusMinutes}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => updatePrayerSetting(p.name, { mode: "fixed" })}
-                                className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                                  cfg.mode === "fixed"
-                                    ? "bg-[var(--accent-gold)] text-[#1D0E40]"
-                                    : "bg-[var(--bg-card)] text-[var(--text-muted)]"
-                                }`}
-                              >
-                                {ui.fixedTime}
-                              </button>
+                        <div className="p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3 text-xs">
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div>
+                              <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
+                                {ui.jamaatMode}
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => updatePrayerSetting(p.name, { mode: "offset" })}
+                                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                                    cfg.mode === "offset"
+                                      ? "bg-[var(--accent-gold)] text-[#1D0E40]"
+                                      : "bg-[var(--bg-card)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {ui.plusMinutes}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updatePrayerSetting(p.name, { mode: "fixed" })}
+                                  className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                                    cfg.mode === "fixed"
+                                      ? "bg-[var(--accent-gold)] text-[#1D0E40]"
+                                      : "bg-[var(--bg-card)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {ui.fixedTime}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
+                                {cfg.mode === "offset" ? ui.minutesAfterAzan : ui.fixedMasjidJamaat}
+                              </label>
+                              {cfg.mode === "offset" ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={120}
+                                  value={cfg.offsetMinutes}
+                                  onChange={(e) =>
+                                    updatePrayerSetting(p.name, {
+                                      offsetMinutes: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-28 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
+                                />
+                              ) : (
+                                <input
+                                  type="time"
+                                  value={cfg.fixedTime}
+                                  onChange={(e) =>
+                                    updatePrayerSetting(p.name, { fixedTime: e.target.value })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
+                                />
+                              )}
+                            </div>
+
+                            <div>
+                              <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
+                                {ui.azanCalibration}
+                              </label>
+                              <input
+                                type="number"
+                                min={-30}
+                                max={30}
+                                value={cfg.manualAdjustMinutes}
+                                onChange={(e) =>
+                                  updatePrayerSetting(p.name, {
+                                    manualAdjustMinutes: Number(e.target.value),
+                                  })
+                                }
+                                className="w-24 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
+                              />
                             </div>
                           </div>
 
-                          <div>
-                            <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
-                              {cfg.mode === "offset" ? ui.minutesAfterAzan : ui.fixedMasjidJamaat}
+                          {/* Per-prayer Audio Chime, Salawat & Pre-Jamaat Alert Settings */}
+                          <div className="pt-2.5 border-t border-[var(--border-subtle)] grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                            <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                              <input
+                                type="checkbox"
+                                checked={cfg.azanAudioEnabled}
+                                onChange={(e) =>
+                                  updatePrayerSetting(p.name, { azanAudioEnabled: e.target.checked })
+                                }
+                                className="accent-[var(--accent-gold)]"
+                              />
+                              <span className="font-semibold">Azan Chime &amp; Alert</span>
                             </label>
-                            {cfg.mode === "offset" ? (
-                              <input
-                                type="number"
-                                min={0}
-                                max={120}
-                                value={cfg.offsetMinutes}
-                                onChange={(e) =>
-                                  updatePrayerSetting(p.name, {
-                                    offsetMinutes: Number(e.target.value),
-                                  })
-                                }
-                                className="w-28 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
-                              />
-                            ) : (
-                              <input
-                                type="time"
-                                value={cfg.fixedTime}
-                                onChange={(e) =>
-                                  updatePrayerSetting(p.name, { fixedTime: e.target.value })
-                                }
-                                className="px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
-                              />
-                            )}
-                          </div>
 
-                          <div>
-                            <label className="text-[10px] uppercase text-[var(--text-muted)] block mb-1">
-                              {ui.azanCalibration}
+                            <label className="inline-flex items-center gap-2 cursor-pointer text-[var(--text-primary)]">
+                              <input
+                                type="checkbox"
+                                checked={cfg.salawatBeforeAzan}
+                                onChange={(e) =>
+                                  updatePrayerSetting(p.name, { salawatBeforeAzan: e.target.checked })
+                                }
+                                className="accent-[var(--accent-gold)]"
+                              />
+                              <span className="font-semibold">Salawat Before Azan</span>
                             </label>
-                            <input
-                              type="number"
-                              min={-30}
-                              max={30}
-                              value={cfg.manualAdjustMinutes}
-                              onChange={(e) =>
-                                updatePrayerSetting(p.name, {
-                                  manualAdjustMinutes: Number(e.target.value),
-                                })
-                              }
-                              className="w-24 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] border border-[var(--border-subtle)] tabular-nums text-[var(--text-primary)]"
-                            />
+
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-[10px] uppercase text-[var(--text-muted)]">
+                                Pre-Jamaat:
+                              </span>
+                              {([0, 5, 10] as const).map((mins) => (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  onClick={() =>
+                                    updatePrayerSetting(p.name, { preJamaatAlertMinutes: mins })
+                                  }
+                                  className={`px-2 py-0.5 rounded-md font-semibold text-[11px] cursor-pointer ${
+                                    cfg.preJamaatAlertMinutes === mins
+                                      ? "bg-[var(--accent-gold)] text-[#1D0E40]"
+                                      : "bg-[var(--bg-card)] text-[var(--text-muted)]"
+                                  }`}
+                                >
+                                  {mins === 0 ? "Off" : `${mins}m`}
+                                </button>
+                              ))}
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -3194,8 +3303,8 @@ export default function PrayerPage() {
               },
               {
                 label: ui.ishraqChasht,
-                value: `${fmtTz(schedule.ishraq)} – ${fmtTz(schedule.chasht)}`,
-                sub: ui.ishraqSub,
+                value: `${fmtTz(schedule.ishraq)} – ${fmtTz(schedule.dahwaKubra)}`,
+                sub: `${ui.ishraqSub} · Chasht peak ${fmtTz(schedule.chasht)}`,
               },
               {
                 label: ui.dahwaKubra,
